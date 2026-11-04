@@ -93,3 +93,42 @@ class StageEvent(BaseModel):
     note: str = ""
 
 
+class RunCreate(BaseModel):
+    repo_url: str
+    ref: Optional[str] = None
+    auto_pr: bool = False  # pre-authorized automation; off by default
+
+    @field_validator("repo_url")
+    @classmethod
+    def _url(cls, v):
+        return validate_repo_url(v)
+
+    @field_validator("ref")
+    @classmethod
+    def _ref(cls, v):
+        return validate_ref(v) if v else v
+
+
+class Run(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    repo_url: str
+    ref: Optional[str] = None
+    state: RunState = RunState.queued
+    history: list[StageEvent] = []
+    scan: Optional[ScanResult] = None
+    patch: Optional[Patch] = None
+    review: Optional[Review] = None
+    tests: Optional[TestReport] = None
+    verified: bool = False
+    error: str = ""
+    pr_url: Optional[str] = None
+    user_id: str = "local"
+    demo: bool = False
+    base_sha: str = ""
+    attempts: int = 0
+    files: list[str] = []
+    local_path: Optional[str] = None
+    branch: Optional[str] = None
+    commit_sha: Optional[str] = None
+    policy: dict = {"auto_pr": False, "actions": []}
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
