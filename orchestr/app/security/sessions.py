@@ -23,3 +23,22 @@ COOKIE = "conduit_sid"
 
 def new_session() -> tuple[str, Session]:
     sid = secrets.token_urlsafe(32)
+    SESSIONS[sid] = Session()
+    return sid, SESSIONS[sid]
+
+
+def set_cookie(resp, sid: str):
+    resp.set_cookie(COOKIE, sid, httponly=True, samesite="lax", secure=config.PRODUCTION, max_age=config.SESSION_TTL, path="/")
+
+
+def current(request: Request) -> Session:
+    s = SESSIONS.get(request.cookies.get(COOKIE, ""))
+    if not s or s.expires < time.time() or not s.user_id:
+        raise HTTPException(401, "Sign in required")
+    return s
+
+
+def csrf(request: Request, s: Session = Depends(current)) -> Session:
+    if not secrets.compare_digest(request.headers.get("X-CSRF-Token", ""), s.csrf):
+        raise HTTPException(403, "Missing or invalid CSRF token")
+    return s
