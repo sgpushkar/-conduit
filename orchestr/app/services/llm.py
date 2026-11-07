@@ -48,3 +48,49 @@ async def complete(system: str, user: str) -> str:
                 "contents": [{"role": "user", "parts": [{"text": user}]}],
                 "generationConfig": {"maxOutputTokens": 4000}
             }
+
+            for model_id in models_to_try:
+                gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+                for attempt in range(3):
+                    try:
+                        r = await c.post(gemini_url, params=params, json=payload)
+                        if r.status_code in (503, 429) and attempt < 2:
+                            await asyncio.sleep(1.5 * (attempt + 1))
+                            continue
+                        r.raise_for_status()
+                        data = r.json()
+                        candidates = data.get("candidates", [])
+                        if not candidates or "content" not in candidates[0]:
+                            raise RuntimeError(f"Gemini returned no candidates: {data}")
+                        return "".join(p.get("text", "") for p in candidates[0]["content"].get("parts", []))
+                    except Exception as ex:
+                        last_err = ex
+                        if attempt < 2 and "503" in str(ex):
+                            await asyncio.sleep(1.5 * (attempt + 1))
+                            continue
+                        break
+            raise last_err or RuntimeError("Gemini completion failed")
+        elif is_anthropic:
+            r = await c.post(
+                url or "https://api.anthropic.com/v1/messages",
+                headers={"x-api-key": config.LLM_API_KEY, "anthropic-version": "2023-06-01"},
+                json={"model": config.LLM_MODEL, "max_tokens": 4000, "system": system,
+                      "messages": [{"role": "user", "content": user}]}
+            )
+            r.raise_for_status()
+            return "".join(b.get("text", "") for b in r.json()["content"])
+        else:
+            r = await c.post(
+                url,
+                headers={"Authorization": f"Bearer {config.LLM_API_KEY}", "Content-Type": "application/json"},
+                json={
+                    "model": config.LLM_MODEL,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user}
+                    ],
+                    "max_tokens": 4000
+                }
+            )
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"]
