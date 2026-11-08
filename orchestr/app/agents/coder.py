@@ -69,3 +69,24 @@ def apply_search_replace_blocks(workdir: Path, text: str) -> list[Path]:
     return modified
 
 
+def extract_diff(raw: str) -> tuple[str, str]:
+    diff_part, _, why = raw.partition("---EXPLANATION---")
+
+    m = re.search(r"```(?:diff|patch)?\s*\n(.*?)\n```", diff_part, re.DOTALL)
+    if m:
+        extracted = m.group(1).strip()
+    else:
+        start_idx = -1
+        for marker in ("diff --git", "--- a/", "--- "):
+            idx = diff_part.find(marker)
+            if idx != -1 and (start_idx == -1 or idx < start_idx):
+                start_idx = idx
+        if start_idx != -1:
+            extracted = diff_part[start_idx:].strip()
+        else:
+            extracted = diff_part.strip().strip("`").removeprefix("diff").strip()
+
+    extracted = re.sub(r"```+$", "", extracted).strip()
+    return extracted + "\n", why.strip()
+
+
