@@ -90,3 +90,77 @@ def extract_diff(raw: str) -> tuple[str, str]:
     return extracted + "\n", why.strip()
 
 
+async def patch(workdir: Path, scan: ScanResult, feedback: str | None = None) -> Patch:
+    # Prioritize application source code files over test harness files
+    def is_test(fpath: str) -> bool:
+        low = fpath.lower().replace("\\", "/")
+        return any(x in low for x in ("/test/", "/tests/", ".test.", ".spec.", "_test.", "security-tests"))
+
+    SEV = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+    src_findings = [f for f in scan.findings if not is_test(f.file)]
+    test_findings = [f for f in scan.findings if is_test(f.file)]
+    src_findings.sort(key=lambda f: SEV.get(f.severity.lower(), 1), reverse=True)
+    test_findings.sort(key=lambda f: SEV.get(f.severity.lower(), 1), reverse=True)
+    targets = (src_findings or test_findings)[:5]
+
+    # Group findings by file to avoid duplicated prompt context
+    files_to_findings: dict[str, list[Finding]] = {}
+    for f in targets:
+        files_to_findings.setdefault(f.file, []).append(f)
+
+    ctx = []
+    for rel_file, f_list in files_to_findings.items():
+        p = workdir / rel_file
+        if p.is_file() and workdir.resolve() in p.resolve().parents:
+            content = p.read_text(encoding="utf-8", errors="replace")[:6000]
+            findings_summary = "\n".join(f"- Finding [{f.id}] [{f.severity}] Rule '{f.rule}' (line {f.line}): {f.message}" for f in f_list)
+            ctx.append(f"### Target File: {rel_file}\nVulnerabilities to remediate:\n{findings_summary}\n\nCurrent file content:\n```\n{content}\n```")
+
+    user_prompt = "\n\n".join(ctx) + "\n\nCRITICAL: Provide clear, working remediations for all target files with actionable vulnerabilities. Do NOT add uninstalled npm packages."
+    if feedback:
+        user_prompt += f"\n\nPREVIOUS ATTEMPT REVIEWER FEEDBACK (you MUST fix these specific issues):\n{feedback}"
+
+    try:
+        raw = await llm.complete(SYS, user_prompt)
+    except llm.LLMUnavailable as e:
+        return Patch(status="unavailable", note=str(e))
+    except Exception as e:
+        return Patch(status="failed", note=f"LLM call failed: {type(e).__name__}: {str(e)[:150]}")
+
+    diff_part, _, why = raw.partition("---EXPLANATION---")
+    why = why.strip()
+
+    # Strategy 1: Check for SEARCH/REPLACE blocks in the LLM response
+    if "<<<<<<< SEARCH" in diff_part:
+        modified = apply_search_replace_blocks(workdir, diff_part)
+        if modified:
+            c, git_diff = await run_cmd(["git", "diff"], cwd=workdir)
+            await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
+            if c == 0 and git_diff.strip():
+                # Verify git apply cleanly accepts this patch
+                (workdir / ".conduit.patch").write_text(git_diff)
+                code, out = await run_cmd(["git", "apply", "--check", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
+                (workdir / ".conduit.patch").unlink(missing_ok=True)
+                if code == 0:
+                    return Patch(status="ok", diff=git_diff, explanation=why)
+
+    # Strategy 2: Standard Unified Diff
+    diff, extracted_why = extract_diff(raw)
+    why = why or extracted_why
+    (workdir / ".conduit.patch").write_text(diff)
+    code, out = await run_cmd(["git", "apply", "--check", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
+    (workdir / ".conduit.patch").unlink(missing_ok=True)
+    if code == 0:
+        return Patch(status="ok", diff=diff, explanation=why)
+
+    # Strategy 3: Attempt fuzzy apply and generate clean git diff
+    (workdir / ".conduit.patch").write_text(diff)
+    c, _ = await run_cmd(["git", "apply", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
+    (workdir / ".conduit.patch").unlink(missing_ok=True)
+    if c == 0:
+        c2, clean_diff = await run_cmd(["git", "diff"], cwd=workdir)
+        await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
+        if c2 == 0 and clean_diff.strip():
+            return Patch(status="ok", diff=clean_diff, explanation=why)
+
+    return Patch(status="failed", diff=diff, note=f"Generated diff does not apply: {out[-300:]}")
