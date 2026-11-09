@@ -138,3 +138,94 @@ class Orchestrator:
             run.error = msg
             await self._go(run, state, msg)
 
+    async def _execute(self, run: Run):
+        # Persistent workspace directory for in-place cloning and inspection
+        safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", run.repo_url.rstrip("/").split("/")[-1])
+        repo_workspace = config.WORKSPACE_DIR / f"{safe_name}_{run.id[:8]}"
+        repo_workspace.mkdir(parents=True, exist_ok=True)
+        work = repo_workspace / "repo"
+        
+        try:
+            await self._go(run, RunState.cloning)
+            await self.pipe.clone(run, work, self._tokens.get(run.id, ""))
+            run.base_sha = await self.pipe.head_sha(work)
+            run.local_path = str(work.resolve())
+            
+            await self._go(run, RunState.scanning)
+            run.scan = await self.pipe.scan(work)
+            if run.scan.status != "ok":
+                return await self._fail(run, f"Scan {run.scan.status}: {run.scan.note}")
+            if not run.scan.findings:
+                return await self._go(run, RunState.completed, "No findings; nothing to patch")
+                
+            feedback = None
+            for attempt in range(1, config.MAX_ATTEMPTS + 1):
+                run.attempts = attempt
+                await self._go(run, RunState.patching, f"attempt {attempt}")
+                run.patch = await self.pipe.patch(work, run.scan, feedback)
+                if run.patch.status != "ok":
+                    return await self._fail(run, f"Patch {run.patch.status}: {run.patch.note}")
+                run.files = changed_files(run.patch.diff)
+                
+                await self._go(run, RunState.reviewing)
+                run.review = await self.pipe.review(run.scan, run.patch)
+                if run.review.status != "ok":
+                    return await self._fail(run, f"Review {run.review.status}: {run.review.summary}")
+                if run.review.verdict == "rejected":
+                    return await self._go(run, RunState.rejected, "Reviewer rejected the patch")
+                if run.review.verdict == "changes_requested":
+                    feedback = "; ".join(run.review.issues) or run.review.summary
+                    if attempt == config.MAX_ATTEMPTS:
+                        return await self._go(run, RunState.completed, "Changes still requested at retry limit; not verified")
+                    continue
+                    
+                await self._go(run, RunState.testing)
+                run.tests = await self.pipe.test(work, run.patch.diff)
+                run.verified = compute_verdict(run.review, run.tests)
+                if run.verified:
+                    break
+                feedback = "\n".join(f"{c.name} {c.status}: {c.output[-1500:]}" for c in run.tests.checks if c.status == "failed")
+                if not feedback or attempt == config.MAX_ATTEMPTS:
+                    return await self._go(run, RunState.completed, "Not verified")
+
+            # In-place remediation: Create dedicated branch and commit fixes locally
+            branch_name = f"conduit/fix-{run.id[:8]}"
+            if (work / ".git").exists():
+                await run_cmd(["git", "checkout", "-B", branch_name], cwd=work)
+                await run_cmd(["git", "add", "-A"], cwd=work)
+                commit_msg = (
+                    f"fix: automated security remediation by CONDUIT\n\n"
+                    f"Remediated {len(run.scan.findings)} vulnerability finding(s)."
+                )
+                await run_cmd([
+                    "git", "-c", "user.name=CONDUIT", "-c", "user.email=conduit@users.noreply.github.com",
+                    "commit", "-m", commit_msg
+                ], cwd=work)
+                
+                c_sha, sha_out = await run_cmd(["git", "rev-parse", "HEAD"], cwd=work)
+                run.branch = branch_name
+                run.commit_sha = sha_out.strip() if c_sha == 0 else ""
+            else:
+                run.branch = branch_name
+                run.commit_sha = run.base_sha or "local"
+            run.local_path = str(work.resolve())
+
+            await self._go(run, RunState.awaiting_approval, "Verified; waiting for user push decision")
+            
+            if run.policy["auto_pr"] and not run.demo:
+                run.policy["actions"].append("auto-publish attempted under pre-authorized policy")
+                try:
+                    await self.publish(run, self._tokens.get(run.id, ""), action="pr")
+                except PolicyError as e:
+                    run.error = e.msg
+        except asyncio.CancelledError:
+            await self._fail(run, "cancelled", RunState.cancelled)
+        except Exception as e:
+            await self._fail(run, f"Internal error ({type(e).__name__}): {str(e)[:160]}")
+        finally:
+            # Preserve workspace on disk for user inspection unless failed and unverified
+            if run.state in (RunState.failed, RunState.cancelled) and not run.verified:
+                shutil.rmtree(repo_workspace, ignore_errors=True)
+            else:
+                run.local_path = str(work.resolve())
+
