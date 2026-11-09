@@ -95,3 +95,46 @@ def changed_files(diff: str) -> list[str]:
     return list(dict.fromkeys(files))
 
 
+class Orchestrator:
+    def __init__(self, pipeline=None, gh=GitHub, store=None, queue=None):
+        self.store, self.queue = store or MemoryStore(), queue
+        self.runs: dict[str, Run] = {}
+        self.tasks: dict[str, asyncio.Task] = {}
+        self._tokens: dict[str, str] = {}  # never serialized
+        self.pipe, self.gh = pipeline or Pipeline(), gh
+
+    def create(self, req: RunCreate, user_id="local", demo=False, token="") -> Run:
+        run = Run(repo_url=DEMO_URL if demo else req.repo_url, ref=req.ref, user_id=user_id, demo=demo,
+                  policy={"auto_pr": bool(req.auto_pr and not demo), "actions": []})
+        run.history.append(StageEvent(state=RunState.queued, at=datetime.now(timezone.utc)))
+        self.runs[run.id], self._tokens[run.id] = run, token
+        return run
+
+    async def start(self, run: Run, token: str = ""):
+        await self.store.save(run)
+        if self.queue is not None:  # tokens cross Redis only encrypted
+            from app.security import crypto
+            await self.queue.enqueue_job("execute_run", run.id, crypto.encrypt(token) if token else "")
+        else:
+            self.tasks[run.id] = asyncio.create_task(self._execute(run))
+
+    async def load(self, run_id: str):
+        return await self.store.get(run_id) or self.runs.get(run_id)
+
+    def transition(self, run: Run, new: RunState, note: str = ""):
+        if new not in ALLOWED[run.state]:
+            raise InvalidTransition(f"{run.state.value} -> {new.value}")
+        run.state = new
+        run.history.append(StageEvent(state=new, at=datetime.now(timezone.utc), note=note))
+
+    async def _go(self, run: Run, new: RunState, note: str = ""):
+        if new not in TERMINAL and await self.store.is_cancelled(run.id):
+            raise asyncio.CancelledError()
+        self.transition(run, new, note)
+        await self.store.save(run)
+
+    async def _fail(self, run: Run, msg: str, state=RunState.failed):
+        if run.state not in TERMINAL:
+            run.error = msg
+            await self._go(run, state, msg)
+
