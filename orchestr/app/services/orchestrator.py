@@ -229,3 +229,140 @@ class Orchestrator:
             else:
                 run.local_path = str(work.resolve())
 
+    async def publish(
+        self,
+        run: Run,
+        token: str,
+        branch: str | None = None,
+        message: str | None = None,
+        action: str = "pr",
+    ) -> dict:
+        if run.state != RunState.awaiting_approval or not run.verified or not run.patch:
+            raise PolicyError(409, "Run is not verified and awaiting approval")
+        
+        # 1. Action: Keep local only
+        if action == "local":
+            run.policy["actions"].append(f"changes kept in local workspace at {run.local_path} on branch {run.branch}")
+            await self._go(run, RunState.completed, "Changes preserved in local repository workspace")
+            return {"status": "saved_locally", "local_path": run.local_path, "branch": run.branch}
+
+        # 2. Action: Discard local changes
+        if action == "discard":
+            await self.reject(run)
+            return {"status": "discarded"}
+
+        # 3. Action: Push branch or Push & Create PR
+        if run.demo:
+            raise PolicyError(403, "Demo mode performs no GitHub operations. Use 'Keep Local Only' or download the patch.")
+            
+        o, r = run.repo_url.rstrip("/").split("/")[-2:]
+        branch = branch or run.branch or f"conduit/fix-{run.id[:8]}"
+        try:
+            validate_ref(branch)
+        except ValueError:
+            raise PolicyError(422, "Invalid branch name")
+            
+        gh = self.gh(token)
+        info = await gh.repo(o, r)
+        base = run.ref or info["default_branch"]
+        if branch in (info["default_branch"], base) or not branch.startswith("conduit/"):
+            raise PolicyError(403, "Refusing to push to a default or base branch; use a conduit/* branch")
+        if not info.get("permissions", {}).get("push"):
+            raise PolicyError(403, "Your account lacks push permission on this repository")
+        if await gh.branch_sha(o, r, base) != run.base_sha:
+            raise PolicyError(409, "Base branch changed since the scan. Start a new run.")
+
+        # Push directly from the preserved local workspace if available
+        work = Path(run.local_path) if run.local_path and Path(run.local_path).exists() else None
+        need_cleanup = False
+        if not work:
+            work = Path(tempfile.mkdtemp(prefix="conduit-pub-")) / "repo"
+            need_cleanup = True
+            await self.pipe.clone(run, work, token)
+            if not await self.pipe.apply(work, run.patch.diff):
+                raise PolicyError(409, "Patch no longer applies cleanly")
+
+        try:
+            msg = message or f"fix: automated security remediation by CONDUIT"
+            await self.pipe.commit_push(work, branch, msg, token, run.repo_url)
+            run.branch = branch
+
+            if action == "branch":
+                run.policy["actions"].append(f"pushed branch {branch} to remote origin")
+                await self._go(run, RunState.completed, f"Pushed branch {branch} to remote")
+                return {"pushed": True, "branch": branch}
+
+            # Action: PR
+            body = "\n".join([
+                "### Automated Security Remediation by CONDUIT",
+                "",
+                f"**Branch**: `{branch}`",
+                "",
+                "#### Identified Findings Remediated:",
+                *(f"- `{f.severity.upper()}` {f.rule} in `{f.file}:{f.line}`: {f.message}" for f in (run.scan.findings if run.scan else [])),
+                "",
+                f"**Reviewer Audit**: {run.review.verdict if run.review else 'approved'}",
+                "",
+                "#### Test Suite Verification:",
+                *(f"- {c.name}: `{c.status}`" for c in (run.tests.checks if run.tests else [])),
+            ])
+            pr = await gh.create_pr(o, r, branch, base, message or "Security remediation (CONDUIT)", body)
+            run.pr_url = pr["html_url"]
+            run.policy["actions"].append(f"pushed {branch}, opened PR")
+            await self._go(run, RunState.completed, "Pull request created")
+            return {"pr_url": run.pr_url, "branch": branch}
+        except PolicyError:
+            raise
+        except Exception as e:
+            raise PolicyError(502, f"Commit or pull request failed ({type(e).__name__}): {str(e)[:160]}")
+        finally:
+            if need_cleanup and work:
+                shutil.rmtree(work.parent, ignore_errors=True)
+
+    async def reject(self, run: Run):
+        if run.state != RunState.awaiting_approval:
+            raise PolicyError(409, "Nothing to reject")
+        if run.local_path and Path(run.local_path).exists():
+            work = Path(run.local_path)
+            base = run.ref or "main"
+            await run_cmd(["git", "checkout", base], cwd=work)
+            if run.branch:
+                await run_cmd(["git", "branch", "-D", run.branch], cwd=work)
+        await self._go(run, RunState.rejected, "Rejected by user")
+
+    async def cancel(self, run_id: str) -> bool:
+        if self.queue is not None:
+            await self.store.request_cancel(run_id)
+            return True
+        t = self.tasks.get(run_id)
+        if t and not t.done():
+            t.cancel()
+            return True
+        return False
+
+    def report(self, run: Run) -> dict:
+        return {
+            "run_id": run.id,
+            "repo_url": run.repo_url,
+            "base_sha": run.base_sha,
+            "state": run.state,
+            "verified": run.verified,
+            "attempts": run.attempts,
+            "files": run.files,
+            "local_path": run.local_path,
+            "branch": run.branch,
+            "commit_sha": run.commit_sha,
+            "findings": run.scan.findings if run.scan else [],
+            "diff": run.patch.diff if run.patch else "",
+            "rationale": run.patch.explanation if run.patch else "",
+            "review": run.review,
+            "tests": run.tests,
+            "history": run.history,
+            "policy": run.policy,
+            "error": run.error,
+            "pr_url": run.pr_url,
+            "demo": run.demo,
+        }
+
+
+orchestrator = Orchestrator()
