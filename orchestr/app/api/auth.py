@@ -90,3 +90,33 @@ async def guest_login():
     return resp
 
 
+@router.post("/auth/demo")
+async def demo(request: Request):
+    if config.GITHUB_CONFIGURED:
+        raise HTTPException(403, "Demo mode is disabled when GitHub OAuth is configured")
+    sid, s = new_session()
+    s.login, s.user_id, s.demo = "demo-user (local demo, not a GitHub account)", "demo", True
+    resp = JSONResponse({"demo": True})
+    set_cookie(resp, sid)
+    return resp
+
+
+@router.post("/auth/logout")
+async def logout(request: Request, s: Session = Depends(csrf)):
+    SESSIONS.pop(request.cookies.get(COOKIE, ""), None)
+    return {"ok": True}
+
+
+@router.get("/api/me")
+async def me(s: Session = Depends(current)):
+    return {"login": s.login, "user_id": s.user_id, "avatar_url": s.avatar_url, "demo": s.demo, "has_token": bool(s.token), "csrf": s.csrf}
+
+
+@router.get("/api/auth-config")
+async def auth_config():
+    return {
+        "github_configured": config.GITHUB_CONFIGURED,
+        "pat_supported": True,
+        "direct_scan": True,
+        "demo_available": not config.GITHUB_CONFIGURED
+    }
