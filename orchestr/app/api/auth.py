@@ -52,3 +52,41 @@ from pydantic import BaseModel
 from fastapi.responses import JSONResponse
 
 
+class TokenLogin(BaseModel):
+    token: str
+
+
+@router.post("/auth/token")
+async def token_login(body: TokenLogin):
+    tok = body.token.strip()
+    if not tok:
+        raise HTTPException(400, "Token is required")
+    try:
+        user_info = await GitHub(tok).me()
+    except Exception:
+        raise HTTPException(401, "Invalid GitHub token or missing permissions")
+    
+    sid, s = new_session()
+    s.token = tok
+    s.login = user_info.get("login", "github-user")
+    s.user_id = str(user_info.get("id", "user"))
+    s.avatar_url = user_info.get("avatar_url", "")
+    s.demo = False
+    
+    resp = JSONResponse({"login": s.login, "user_id": s.user_id, "avatar_url": s.avatar_url, "demo": False, "csrf": s.csrf, "has_token": True})
+    set_cookie(resp, sid)
+    return resp
+
+
+@router.post("/auth/guest")
+async def guest_login():
+    sid, s = new_session()
+    s.login = "Workspace Analyst"
+    s.user_id = "analyst"
+    s.demo = False
+    s.token = ""
+    resp = JSONResponse({"login": s.login, "user_id": s.user_id, "demo": False, "csrf": s.csrf, "has_token": False})
+    set_cookie(resp, sid)
+    return resp
+
+
