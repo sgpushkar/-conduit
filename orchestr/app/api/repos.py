@@ -130,3 +130,33 @@ async def repositories(page: int = 1, q: str = "", s: Session = Depends(current)
     return results
 
 
+@router.get("/branches-by-url")
+async def branches_by_url(repo_url: str, s: Session = Depends(current)):
+    repo_url = repo_url.strip()
+    if not repo_url or repo_url in (DEMO_URL, "local://fixture") or repo_url.startswith("local://"):
+        return ["main"]
+    code, out = await run_cmd(["git", "ls-remote", "--heads", repo_url])
+    if code == 0 and out.strip():
+        branch_names = [line.split("\t")[1].removeprefix("refs/heads/") for line in out.strip().splitlines() if "\trefs/heads/" in line]
+        if branch_names:
+            return sorted(branch_names)
+    return ["main", "master"]
+
+
+@router.get("/{owner}/{repo}/branches")
+async def branches(owner: str, repo: str, s: Session = Depends(current)):
+    if not (NAME.match(owner) and NAME.match(repo)):
+        raise HTTPException(422, "Invalid repository name")
+    if s.demo or f"{owner}/{repo}" in ("conduit-demo/vulnerable-fixture", "conduit/sample-vulnerable-app"):
+        return ["main"]
+    if s.token:
+        try:
+            return [b["name"] for b in await GitHub(s.token).branches(owner, repo)]
+        except GitHubError:
+            pass
+    code, out = await run_cmd(["git", "ls-remote", "--heads", f"https://github.com/{owner}/{repo}.git"])
+    if code == 0 and out.strip():
+        branch_names = [line.split("\t")[1].removeprefix("refs/heads/") for line in out.strip().splitlines() if "\trefs/heads/" in line]
+        if branch_names:
+            return sorted(branch_names)
+    raise HTTPException(404, "Repository not found or not accessible")
