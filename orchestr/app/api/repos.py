@@ -42,3 +42,91 @@ async def get_local_workspaces() -> list[dict]:
     return workspaces
 
 
+@router.get("")
+async def repositories(page: int = 1, q: str = "", s: Session = Depends(current)):
+    results = []
+    
+    # 1. GitHub Repositories (if token available)
+    if s.token:
+        try:
+            rows = await GitHub(s.token).repos(max(page, 1))
+            keep = ("full_name", "html_url", "description", "language", "default_branch", "private", "updated_at")
+            for r in rows:
+                item = {k: r.get(k) for k in keep}
+                item["source"] = "github"
+                results.append(item)
+        except GitHubError:
+            pass
+            
+    # 2. Local Workspaces on Disk
+    local_repos = await get_local_workspaces()
+    results.extend(local_repos)
+    
+    # 3. Curated Security Testbeds / Benchmarks
+    curated = [
+        {
+            "full_name": "sgpushkar/Vulnerability-repo_test",
+            "html_url": "https://github.com/sgpushkar/Vulnerability-repo_test",
+            "description": "Benchmark Node/Express security testbed (Path Traversal, Eval, NoSQLi)",
+            "language": "JavaScript",
+            "default_branch": "main",
+            "private": False,
+            "updated_at": "Benchmark",
+            "source": "benchmark",
+        },
+        {
+            "full_name": "OWASP/NodeGoat",
+            "html_url": "https://github.com/OWASP/NodeGoat",
+            "description": "OWASP NodeGoat security testbed project (Top 10 vulnerabilities)",
+            "language": "JavaScript",
+            "default_branch": "master",
+            "private": False,
+            "updated_at": "Benchmark",
+            "source": "benchmark",
+        },
+        {
+            "full_name": "pallets/flask",
+            "html_url": "https://github.com/pallets/flask",
+            "description": "The Python micro framework for building web applications",
+            "language": "Python",
+            "default_branch": "main",
+            "private": False,
+            "updated_at": "Popular",
+            "source": "benchmark",
+        },
+        {
+            "full_name": "gin-gonic/gin",
+            "html_url": "https://github.com/gin-gonic/gin",
+            "description": "Gin HTTP web framework written in Go",
+            "language": "Go",
+            "default_branch": "master",
+            "private": False,
+            "updated_at": "Popular",
+            "source": "benchmark",
+        },
+    ]
+    results.extend(curated)
+    
+    if s.demo and not results:
+        results.append({
+            "full_name": "conduit-demo/vulnerable-fixture",
+            "html_url": DEMO_URL,
+            "description": "Local fixture repository",
+            "language": "Python",
+            "default_branch": "main",
+            "private": False,
+            "updated_at": None,
+            "source": "benchmark",
+        })
+
+    if q:
+        query = q.lower()
+        return [
+            r for r in results
+            if query in r.get("full_name", "").lower()
+            or query in (r.get("description") or "").lower()
+            or query in (r.get("language") or "").lower()
+        ]
+    return results
+
+
