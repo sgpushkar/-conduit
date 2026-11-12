@@ -97,3 +97,26 @@ async def reject(run_id: str, s: Session = Depends(csrf)):
     return {"ok": True}
 
 
+@router.post("/{run_id}/revoke-automation")
+async def revoke(run_id: str, s: Session = Depends(csrf)):
+    r = await _get(run_id, s)
+    r.policy["auto_pr"] = False
+    r.policy["actions"].append("automation revoked by user")
+    await orch.store.save(r)
+    return r.policy
+
+
+@router.post("/{run_id}/cancel")
+async def cancel(run_id: str, s: Session = Depends(csrf)):
+    r = await _get(run_id, s)
+    if r.state in TERMINAL:
+        raise HTTPException(409, f"Run already {r.state.value}")
+    return {"cancelled": await orch.cancel(run_id)}
+
+
+@router.get("/{run_id}/pull-request")
+async def pull_request(run_id: str, s: Session = Depends(current)):
+    r = await _get(run_id, s)
+    if not r.pr_url:
+        raise HTTPException(404, "No pull request was created")
+    return {"pr_url": r.pr_url}
