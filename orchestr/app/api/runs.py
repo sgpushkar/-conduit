@@ -66,3 +66,34 @@ async def report(run_id: str, s: Session = Depends(current)):
     return orch.report(r)
 
 
+@router.get("/{run_id}/diff")
+async def diff(run_id: str, download: bool = False, s: Session = Depends(current)):
+    r = await _get(run_id, s)
+    if not r.patch or not r.patch.diff:
+        raise HTTPException(404, "No patch")
+    if download:
+        return Response(r.patch.diff, media_type="text/x-diff", headers={"Content-Disposition": f'attachment; filename="conduit-{r.id[:8]}.patch"'})
+    return {"diff": r.patch.diff, "files": r.files, "verified": r.verified}
+
+
+@router.post("/{run_id}/approve")
+async def approve(run_id: str, body: Approval, s: Session = Depends(csrf)):
+    r = await _get(run_id, s)
+    if not body.confirm:
+        raise HTTPException(422, "Explicit confirmation required")
+    token = (body.token or "").strip() or s.token
+    try:
+        return await orch.publish(r, token, body.branch, body.message, action=body.action)
+    except PolicyError as e:
+        raise HTTPException(e.status, e.msg)
+
+
+@router.post("/{run_id}/reject")
+async def reject(run_id: str, s: Session = Depends(csrf)):
+    try:
+        await orch.reject(await _get(run_id, s))
+    except PolicyError as e:
+        raise HTTPException(e.status, e.msg)
+    return {"ok": True}
+
+
