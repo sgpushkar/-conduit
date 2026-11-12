@@ -26,3 +26,28 @@ async def lifespan(_):
 
 async def _ping(engine, pool, text):
     async with engine.connect() as c:
+        await c.execute(text("SELECT 1"))
+    await pool.ping()
+
+
+app = FastAPI(title="CONDUIT orchestr", version="0.2.0", lifespan=lifespan)
+app.add_middleware(CORSMiddleware, allow_origins=config.CORS_ORIGINS, allow_methods=["GET", "POST"], allow_headers=["Content-Type", "X-CSRF-Token"], allow_credentials=True)
+app.include_router(auth.router)
+app.include_router(repos.router)
+app.include_router(runs.router)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+async def ready():
+    if not config.USE_QUEUE:
+        return {"status": "ok", "mode": "memory"}
+    try:
+        await app.state.ping()
+    except Exception:
+        raise HTTPException(503, "Database or Redis unavailable")
+    return {"status": "ok", "mode": "postgres+redis"}
