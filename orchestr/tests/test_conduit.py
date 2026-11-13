@@ -40,3 +40,43 @@ def test_api_validation_and_404():
     assert c.get("/health").json() == {"status": "ok"}
     assert c.post("/api/runs", json={"repo_url": "nope"}).status_code in (401, 403)
     assert c.get("/api/runs/missing").status_code == 401  # auth required
+
+
+def test_invalid_transition():
+    o = Orchestrator(); r = o.create(RunCreate(repo_url="https://github.com/a/b"))
+    with pytest.raises(InvalidTransition): o.transition(r, RunState.testing)
+
+
+def test_verdict_rules():
+    assert compute_verdict(APPROVE, chk("passed"))
+    assert not compute_verdict(APPROVE, chk("passed", "failed"))
+    assert not compute_verdict(APPROVE, chk("skipped"))
+    assert not compute_verdict(APPROVE, chk("unavailable"))
+    assert not compute_verdict(Review(status="ok", approved=False), chk("passed"))
+    assert not compute_verdict(None, chk("passed"))
+
+
+async def test_happy_path_verified():
+    r = await go(Fake(APPROVE, chk("passed")))
+    assert r.state == RunState.awaiting_approval and r.verified  # never auto-committed
+    assert [h.state for h in r.history][:4] == [RunState.queued, RunState.cloning, RunState.scanning, RunState.patching]
+
+
+async def test_reviewer_rejects():
+    r = await go(Fake(Review(status="ok", approved=False, issues=["unrelated edit"]), chk("passed")))
+    assert r.state == RunState.rejected and not r.verified and r.tests is None
+
+
+async def test_failed_tests_not_verified():
+    r = await go(Fake(APPROVE, chk("failed")))
+    assert r.state == RunState.completed and not r.verified
+
+
+async def test_scan_unavailable_fails_honestly():
+    r = await go(Fake(APPROVE, chk("passed"), scan=ScanResult(status="unavailable", note="no semgrep")))
+    assert r.state == RunState.failed and "unavailable" in r.error
+
+
+async def test_patch_unavailable_reports_partial():
+    r = await go(Fake(APPROVE, chk("passed"), patch=Patch(status="unavailable", note="no key")))
+    assert r.state == RunState.failed and r.scan is not None
