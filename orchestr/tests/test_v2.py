@@ -108,3 +108,45 @@ async def test_default_branch_and_base_change_blocked():
     finally: FakeGH.sha = "abc123"
 
 
+async def test_demo_never_touches_github():
+    o = orch(); r = o.create(RunCreate(repo_url=URL), "demo", demo=True); await o._execute(r)
+    with pytest.raises(PolicyError) as e: await o.publish(r, "")
+    assert e.value.status == 403
+
+
+async def test_auto_mode_off_by_default_and_never_for_unverified():
+    o = orch(); r = await verified_run(o)
+    assert not r.policy["auto_pr"] and r.state == RunState.awaiting_approval
+    o2 = orch(tests=chk("failed")); r2 = o2.create(RunCreate(repo_url=URL, auto_pr=True), "u"); await o2._execute(r2)
+    assert not o2.pipe.pushed and not r2.pr_url and r2.state == RunState.completed
+
+
+async def test_auto_mode_publishes_verified_only():
+    o = orch(); r = o.create(RunCreate(repo_url=URL, auto_pr=True), "u"); await o._execute(r)
+    assert r.pr_url and r.state == RunState.completed and o.pipe.pushed[0].startswith("conduit/")
+
+
+async def test_publish_action_local():
+    o = orch(); r = await verified_run(o)
+    res = await o.publish(r, "", action="local")
+    assert res["status"] == "saved_locally"
+    assert r.state == RunState.completed
+    assert not o.pipe.pushed
+
+
+async def test_publish_action_branch():
+    o = orch(); r = await verified_run(o)
+    res = await o.publish(r, "token", action="branch")
+    assert res["pushed"] is True
+    assert r.state == RunState.completed
+    assert not r.pr_url
+    assert o.pipe.pushed[0].startswith("conduit/")
+
+
+def test_repositories_listing_with_benchmarks():
+    c = client()
+    res = c.get("/api/repositories")
+    assert res.status_code == 200
+    repos = res.json()
+    assert any("Vulnerability-repo_test" in r["full_name"] or "NodeGoat" in r["full_name"] for r in repos)
+
