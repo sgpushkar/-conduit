@@ -56,3 +56,55 @@ def test_oauth_state_validation(monkeypatch):
     assert c.get("/auth/github/callback?code=x&state=wrong").status_code == 400
 
 
+def test_runs_isolated_between_users():
+    c = client(); o = Orchestrator(); run = o.create(RunCreate(repo_url=URL), "someone-else")
+    from app.api import runs; runs.orch.runs[run.id] = run
+    assert c.get(f"/api/runs/{run.id}").status_code == 404
+
+
+async def test_retry_loop_bounded_and_recovers(monkeypatch):
+    monkeypatch.setattr(config, "MAX_ATTEMPTS", 2)
+    seq = [Review(status="ok", verdict="changes_requested", issues=["scope"]), APPROVE]
+    o = orch(); o.pipe.review = lambda s, p: _ret(seq.pop(0))
+    r = await verified_run(o)
+    assert r.attempts == 2 and r.state == RunState.awaiting_approval and r.verified
+    o2 = orch(); o2.pipe.review = lambda s, p: _ret(Review(status="ok", verdict="changes_requested", issues=["x"]))
+    r2 = await verified_run(o2)
+    assert r2.attempts == 2 and r2.state == RunState.completed and not r2.verified
+
+
+async def _ret(x): return x
+
+
+async def test_failed_tests_retry_then_unverified(monkeypatch):
+    monkeypatch.setattr(config, "MAX_ATTEMPTS", 2)
+    r = await verified_run(orch(tests=TestReport(checks=[CheckResult(name="t", status="failed", output="boom")])))
+    assert r.attempts == 2 and not r.verified and r.state == RunState.completed
+
+
+async def test_approval_enforced_and_publishes_to_branch():
+    o = orch(); r = await verified_run(o)
+    assert r.state == RunState.awaiting_approval
+    out = await o.publish(r, "tok")
+    assert out["branch"].startswith("conduit/") and o.pipe.pushed == [out["branch"]] and r.pr_url
+    with pytest.raises(PolicyError) as e: await o.publish(r, "tok")  # already completed
+    assert e.value.status == 409
+
+
+async def test_unverified_cannot_publish():
+    o = orch(tests=chk("failed")); r = await verified_run(o)
+    with pytest.raises(PolicyError) as e: await o.publish(r, "tok")
+    assert e.value.status == 409 and not o.pipe.pushed
+
+
+async def test_default_branch_and_base_change_blocked():
+    o = orch(); r = await verified_run(o)
+    with pytest.raises(PolicyError) as e: await o.publish(r, "t", branch="main")
+    assert e.value.status == 403
+    FakeGH.sha = "changed"
+    try:
+        with pytest.raises(PolicyError) as e: await o.publish(r, "t")
+        assert e.value.status == 409
+    finally: FakeGH.sha = "abc123"
+
+
