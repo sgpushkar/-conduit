@@ -78,3 +78,75 @@ export interface Repo {
   full_name: string;
   html_url: string;
   description: string | null;
+  language: string | null;
+  default_branch: string;
+  private: boolean;
+  updated_at: string | null;
+  source?: "github" | "workspace" | "benchmark";
+  local_path?: string;
+}
+
+let csrf = "";
+
+const f = async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
+  const doFetch = (token: string) =>
+    fetch(`${API}${path}`, {
+      credentials: "include",
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        "X-CSRF-Token": token,
+        ...(init.headers ?? {}),
+      },
+    });
+
+  let r = await doFetch(csrf);
+  // Auto-recover if CSRF token expired or is empty
+  if (r.status === 403 && init.method === "POST") {
+    try {
+      const u = await fetch(`${API}/api/me`, { credentials: "include" });
+      if (u.ok) {
+        const data = await u.json();
+        csrf = data.csrf;
+      } else {
+        const g = await fetch(`${API}/auth/guest`, { method: "POST", credentials: "include" });
+        if (g.ok) {
+          const gData = await g.json();
+          csrf = gData.csrf;
+        }
+      }
+      r = await doFetch(csrf);
+    } catch {
+      // Pass original response if recovery fails
+    }
+  }
+  return j<T>(r);
+};
+
+const post = <T,>(path: string, body?: unknown) =>
+  f<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const authConfig = () =>
+  f<{ github_configured: boolean; pat_supported: boolean; direct_scan: boolean; demo_available: boolean }>("/api/auth-config");
+
+export const me = async () => {
+  const m = await f<Me>("/api/me");
+  csrf = m.csrf;
+  return m;
+};
+
+export const guestLogin = async () => {
+  const m = await post<Me>("/auth/guest");
+  csrf = m.csrf;
+  return m;
+};
+
+export const tokenLogin = async (token: string) => {
+  const m = await post<Me>("/auth/token", { token });
+  csrf = m.csrf;
+  return m;
+};
+
+export const demoLogin = () => post<Me>("/auth/demo");
+export const logout = () => post<{ ok: boolean }>("/auth/logout");
+
