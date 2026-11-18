@@ -38,3 +38,40 @@ export default function Navbar({ user, onOpenAuth, onUserUpdate }: NavbarProps) 
         </div>
       </div>
 
+      <div className="nav-actions">
+        {user?.has_token ? (
+          <div className="btn-secondary" style={{ padding: "5px 12px", fontSize: "12px", gap: 8 }}>
+            {user.avatar_url ? (
+              <img
+                src={user.avatar_url}
+                alt={user.login}
+                style={{ width: 18, height: 18, borderRadius: "50%", objectFit: "cover" }}
+              />
+            ) : (
+              <Github size={13} color="var(--emerald)" />
+            )}
+            <span style={{ fontWeight: 600 }}>{user.login}</span>
+            <button
+              onClick={handleLogout}
+              disabled={busy}
+              title="Sign out"
+              style={{ color: "var(--fg-dim)", display: "flex", alignItems: "center", padding: 2, marginLeft: 2 }}
+            >
+              <LogOut size={12} />
+            </button>
+          </div>
+        ) : (
+          <button
+            className="btn-secondary btn-github"
+            onClick={onOpenAuth}
+            id="btn-connect-github"
+            style={{ gap: 8, padding: "6px 14px", fontSize: "13px" }}
+          >
+            <Github size={14} />
+            <span>Continue with GitHub</span>
+          </button>
+        )}
+      </div>
+    </nav>
+  );
+}
