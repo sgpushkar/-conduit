@@ -150,3 +150,55 @@ export const tokenLogin = async (token: string) => {
 export const demoLogin = () => post<Me>("/auth/demo");
 export const logout = () => post<{ ok: boolean }>("/auth/logout");
 
+export const repos = (q = "") => f<Repo[]>(`/api/repositories?q=${encodeURIComponent(q)}`);
+export const branches = (full: string) => f<string[]>(`/api/repositories/${full}/branches`);
+export const branchesByUrl = (repo_url: string) =>
+  f<string[]>(`/api/repositories/branches-by-url?repo_url=${encodeURIComponent(repo_url)}`);
+
+export const createRun = async (repo_url: string, ref: string | null, auto_pr: boolean) => {
+  if (!csrf) {
+    try {
+      const u = await me();
+      csrf = u.csrf;
+    } catch {
+      const g = await guestLogin();
+      csrf = g.csrf;
+    }
+  }
+  return post<Run>("/api/runs", { repo_url, ref, auto_pr });
+};
+
+export const getRun = (id: string) => f<Run>(`/api/runs/${id}`);
+export const cancelRun = (id: string) => post<{ cancelled: boolean }>(`/api/runs/${id}/cancel`);
+
+export const approve = (
+  id: string,
+  actionOrBranch: "pr" | "branch" | "local" | "discard" | string = "pr",
+  branchOrMessage?: string,
+  messageOrToken?: string,
+  token?: string
+) => {
+  let action: "pr" | "branch" | "local" | "discard" = "pr";
+  let branch: string | undefined = undefined;
+  let message: string | undefined = undefined;
+  let customToken: string | undefined = token;
+
+  if (["pr", "branch", "local", "discard"].includes(actionOrBranch)) {
+    action = actionOrBranch as "pr" | "branch" | "local" | "discard";
+    branch = branchOrMessage;
+    message = messageOrToken;
+  } else {
+    // Legacy signature: approve(id, branch, message, token)
+    action = "pr";
+    branch = actionOrBranch;
+    message = branchOrMessage;
+    customToken = messageOrToken;
+  }
+
+  return post<{ pr_url?: string; branch?: string; status?: string; local_path?: string; pushed?: boolean }>(
+    `/api/runs/${id}/approve`,
+    { confirm: true, action, branch, message, token: customToken }
+  );
+};
+
+export const reject = (id: string) => post<{ ok: boolean }>(`/api/runs/${id}/reject`);
