@@ -86,3 +86,135 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
     }
   };
 
+  return (
+    <section className="hero-section" id="scanner-hero">
+      <div className="hero-pill">
+        <Sparkles size={12} color="var(--accent)" />
+        <span>Autonomous Multi-Agent Remediation</span>
+      </div>
+
+      <h1 className="hero-title">
+        Find the flaw. <br />
+        <span>Prove the fix.</span>
+      </h1>
+
+      <p className="hero-subtitle">
+        Clones target repositories to an inspectable local workspace, synthesizes in-place surgical fixes, validates test suites in isolation, and asks if you want to push to remote.
+      </p>
+
+      {/* COMMAND CONSOLE CARD */}
+      <div className="scan-card" style={{ width: "100%", maxWidth: "860px", textAlign: "left", marginTop: "12px" }}>
+        <div className="scan-header">
+          <div className="scan-header-left">
+            <div className="brand-icon">
+              <Shield size={16} />
+            </div>
+            <div>
+              <h2 className="scan-header-title">Target Repository</h2>
+              <p className="scan-header-desc">Select from your repositories, local workspaces, or enter a Git URL</p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setIsExplorerOpen(true)}
+              style={{ fontSize: "12px", padding: "6px 14px", gap: 6, background: "rgba(56, 189, 248, 0.08)", borderColor: "rgba(56, 189, 248, 0.3)", color: "var(--accent)" }}
+              id="btn-browse-repos"
+            >
+              <FolderGit2 size={13} />
+              <span>Browse All Repositories</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Selected Repo Pill Banner */}
+        {selectedRepo && (
+          <div
+            style={{
+              background: "rgba(255, 255, 255, 0.02)",
+              border: "1px solid var(--border-hover)",
+              borderRadius: 10,
+              padding: "10px 14px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              {selectedRepo.source === "workspace" ? (
+                <HardDrive size={15} color="var(--emerald)" />
+              ) : selectedRepo.source === "github" ? (
+                <Github size={15} color="var(--accent)" />
+              ) : (
+                <FolderGit2 size={15} color="var(--amber)" />
+              )}
+              <div>
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--fg-main)" }}>
+                  {selectedRepo.full_name}
+                </span>
+                {selectedRepo.description && (
+                  <span style={{ fontSize: "12px", color: "var(--fg-muted)", marginLeft: 8 }}>
+                    — {selectedRepo.description.slice(0, 70)}...
+                  </span>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsExplorerOpen(true)}
+              style={{ fontSize: "11px", color: "var(--accent)", textDecoration: "underline" }}
+            >
+              Change
+            </button>
+          </div>
+        )}
+
+        {/* Quick Benchmarks */}
+        <div className="presets-bar">
+          <span className="presets-label">Quick Benchmarks:</span>
+          {PRESETS.map((p) => (
+            <button
+              type="button"
+              key={p.label}
+              className="preset-chip"
+              onClick={() => selectPreset(p)}
+              disabled={busy}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="input-grid">
+            <div className="input-group">
+              <label className="input-label" htmlFor="repo-url-input">
+                <span>Repository URL</span>
+                <span style={{ fontSize: "11px", color: "var(--fg-dim)" }}>HTTPS Git URI</span>
+              </label>
+              <div className="input-box-wrapper">
+                <Search size={15} className="input-icon" />
+                <input
+                  id="repo-url-input"
+                  className="text-input"
+                  type="url"
+                  placeholder="https://github.com/owner/repository"
+                  value={repoUrl}
+                  onChange={(e) => {
+                    setRepoUrl(e.target.value);
+                    setSelectedRepo(null);
+                  }}
+                  disabled={busy}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="input-group">
+              <label className="input-label" htmlFor="branch-select">
+                <span>Target Branch</span>
+                {fetchingBranches && (
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "11px", color: "var(--accent)" }}>
