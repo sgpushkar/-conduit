@@ -85,3 +85,136 @@ export default function RepoExplorerModal({
     benchmark: repoList.filter((r) => r.source === "benchmark").length,
   };
 
+  return (
+    <div className="modal-overlay" onClick={onClose} id="modal-repo-explorer-overlay">
+      <div
+        className="modal-card"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 760, width: "100%", maxHeight: "88vh", display: "flex", flexDirection: "column", padding: 0, overflow: "hidden" }}
+      >
+        {/* Header */}
+        <div style={{ padding: "18px 24px", borderBottom: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <div className="brand-icon" style={{ width: 32, height: 32 }}>
+              <FolderGit2 size={16} />
+            </div>
+            <div>
+              <h3 style={{ fontSize: "16px", fontWeight: 600, color: "var(--fg-main)" }}>Select Repository</h3>
+              <p style={{ fontSize: "12px", color: "var(--fg-muted)" }}>Browse GitHub repositories, local workspaces, or benchmark testbeds</p>
+            </div>
+          </div>
+          <button className="modal-close" onClick={onClose}>
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* Search & Tabs */}
+        <div style={{ padding: "14px 24px", display: "flex", flexDirection: "column", gap: 12, borderBottom: "1px solid var(--border-subtle)", background: "rgba(255, 255, 255, 0.01)" }}>
+          <div className="input-box-wrapper">
+            <Search size={15} className="input-icon" />
+            <input
+              type="text"
+              className="text-input"
+              placeholder="Search repositories by name, description, or language..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              autoFocus
+            />
+            {loading && <Loader2 size={14} className="spin" style={{ position: "absolute", right: 14, color: "var(--accent)" }} />}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className={`preset-chip ${tab === "all" ? "active" : ""}`}
+              onClick={() => setTab("all")}
+              style={tab === "all" ? { background: "rgba(255, 255, 255, 0.1)", color: "#fff", borderColor: "var(--border-hover)" } : {}}
+            >
+              All Repositories ({counts.all})
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${tab === "github" ? "active" : ""}`}
+              onClick={() => setTab("github")}
+              style={tab === "github" ? { background: "rgba(255, 255, 255, 0.1)", color: "#fff", borderColor: "var(--border-hover)" } : {}}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <Github size={12} /> GitHub ({counts.github})
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${tab === "workspace" ? "active" : ""}`}
+              onClick={() => setTab("workspace")}
+              style={tab === "workspace" ? { background: "rgba(255, 255, 255, 0.1)", color: "#fff", borderColor: "var(--border-hover)" } : {}}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <HardDrive size={12} /> Local Workspaces ({counts.workspace})
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`preset-chip ${tab === "benchmark" ? "active" : ""}`}
+              onClick={() => setTab("benchmark")}
+              style={tab === "benchmark" ? { background: "rgba(255, 255, 255, 0.1)", color: "#fff", borderColor: "var(--border-hover)" } : {}}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                <ShieldAlert size={12} /> Benchmarks ({counts.benchmark})
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* List Content */}
+        <div style={{ padding: "16px 24px", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 10 }}>
+          {error && (
+            <div className="alert-error" role="alert">
+              <span>{error}</span>
+            </div>
+          )}
+
+          {tab === "github" && !user?.has_token && (
+            <div
+              style={{
+                background: "rgba(56, 189, 248, 0.06)",
+                border: "1px solid rgba(56, 189, 248, 0.2)",
+                borderRadius: 8,
+                padding: "10px 14px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <Github size={15} color="var(--accent)" />
+                <span style={{ fontSize: "12px", color: "var(--fg-main)" }}>
+                  Connect your GitHub account to load your private and organization repositories.
+                </span>
+              </div>
+              {onOpenAuth && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    onClose();
+                    onOpenAuth();
+                  }}
+                  style={{ fontSize: "11px", padding: "4px 10px", gap: 5, flexShrink: 0 }}
+                >
+                  <Github size={12} />
+                  <span>Continue with GitHub</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {filtered.length === 0 && !loading && (
+            <div style={{ textAlign: "center", padding: "40px 20px", color: "var(--fg-muted)" }}>
+              <FolderGit2 size={32} style={{ margin: "0 auto 10px", opacity: 0.4 }} />
+              <p style={{ fontSize: "14px", fontWeight: 500 }}>No repositories found</p>
+              <p style={{ fontSize: "12px", color: "var(--fg-dim)", marginTop: 4 }}>
+                {tab === "github" && !user?.has_token
+                  ? "Connect your GitHub account or Personal Access Token to view your repositories."
+                  : "Try searching with a different keyword or enter a custom Git URL directly."}
+              </p>
