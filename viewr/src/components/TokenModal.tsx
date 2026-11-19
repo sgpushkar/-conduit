@@ -208,3 +208,157 @@ export default function TokenModal({
                   color: "#ffffff",
                   border: "1px solid rgba(255, 255, 255, 0.15)",
                   fontSize: "14px",
+                  fontWeight: 600,
+                  transition: "all 0.2s ease",
+                  boxShadow: "0 2px 8px rgba(0, 0, 0, 0.3)",
+                }}
+                onMouseOver={(e) => (e.currentTarget.style.background = "#2f363d")}
+                onMouseOut={(e) => (e.currentTarget.style.background = "#24292f")}
+              >
+                <Github size={18} />
+                <span>Continue with GitHub</span>
+              </button>
+
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  fontSize: "11px",
+                  color: "var(--fg-dim)",
+                  padding: "0 4px",
+                }}
+              >
+                <span>
+                  {oauthConfigured ? "1-Click OAuth Authorization" : "OAuth App not configured in .env"}
+                </span>
+                {!oauthConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOAuthHelp(!showOAuthHelp)}
+                    style={{
+                      color: "var(--accent)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 3,
+                    }}
+                  >
+                    <span>Setup OAuth</span>
+                    {showOAuthHelp ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                  </button>
+                )}
+              </div>
+
+              {/* Informative Help Drawer if OAuth is not yet configured in orchestr/.env */}
+              {showOAuthHelp && !oauthConfigured && (
+                <div
+                  style={{
+                    background: "rgba(255, 255, 255, 0.03)",
+                    border: "1px solid var(--border-subtle)",
+                    borderRadius: 8,
+                    padding: 12,
+                    fontSize: "12px",
+                    color: "var(--fg-muted)",
+                    lineHeight: 1.5,
+                  }}
+                >
+                  <p style={{ fontWeight: 600, color: "var(--fg-main)", marginBottom: 4 }}>
+                    To enable 1-click OAuth:
+                  </p>
+                  <ol style={{ paddingLeft: 18, margin: "4px 0" }}>
+                    <li>Create a GitHub OAuth App with callback URL:</li>
+                    <code
+                      style={{
+                        display: "block",
+                        background: "rgba(0,0,0,0.5)",
+                        padding: "3px 6px",
+                        borderRadius: 4,
+                        color: "var(--accent)",
+                        fontSize: "11px",
+                        margin: "4px 0",
+                      }}
+                    >
+                      http://localhost:8000/auth/github/callback
+                    </code>
+                    <li>
+                      Add <code>GITHUB_CLIENT_ID</code> &amp; <code>GITHUB_CLIENT_SECRET</code> to{" "}
+                      <code>orchestr/.env</code>.
+                    </li>
+                  </ol>
+                  <p style={{ color: "var(--accent)", marginTop: 6 }}>
+                    Or authenticate instantly below using a Personal Access Token!
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Divider */}
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                color: "var(--fg-dim)",
+                fontSize: "12px",
+              }}
+            >
+              <div style={{ flex: 1, height: 1, background: "var(--border-subtle)" }} />
+              <span>or enter Personal Access Token</span>
+              <div style={{ flex: 1, height: 1, background: "var(--border-subtle)" }} />
+            </div>
+
+            {/* Token Form */}
+            <form onSubmit={handleSubmitToken} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="input-group">
+                <label className="input-label" htmlFor="input-gh-pat">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                    <Key size={12} color="var(--accent)" />
+                    <span>Personal Access Token (Classic or Fine-Grained)</span>
+                  </span>
+                  <a
+                    href="https://github.com/settings/tokens/new?scopes=repo,read:user&description=CONDUIT-Security-Remediation"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      color: "var(--accent)",
+                      fontSize: "11px",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 3,
+                    }}
+                  >
+                    Generate token <ExternalLink size={10} />
+                  </a>
+                </label>
+                <input
+                  id="input-gh-pat"
+                  type="password"
+                  placeholder="ghp_xxxxxxxxxxxxxxxxxxxx or github_pat_..."
+                  className="text-input"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  disabled={busy}
+                />
+              </div>
+
+              <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
+                <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={busy || !token.trim()}
+                  id="btn-submit-token"
+                >
+                  {busy ? <Loader2 size={14} className="spin" /> : <ShieldCheck size={14} />}
+                  <span>{busy ? "Authenticating..." : "Connect Token"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
