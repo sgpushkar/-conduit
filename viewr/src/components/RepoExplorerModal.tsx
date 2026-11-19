@@ -218,3 +218,141 @@ export default function RepoExplorerModal({
                   ? "Connect your GitHub account or Personal Access Token to view your repositories."
                   : "Try searching with a different keyword or enter a custom Git URL directly."}
               </p>
+              {tab === "github" && !user?.has_token && onOpenAuth && (
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => {
+                    onClose();
+                    onOpenAuth();
+                  }}
+                  style={{ marginTop: 14, gap: 8, display: "inline-flex" }}
+                >
+                  <Github size={14} />
+                  <span>Continue with GitHub</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {filtered.map((r) => {
+            const langColor = r.language ? (LANGUAGE_COLORS[r.language] || "#94a3b8") : "#94a3b8";
+
+            return (
+              <div
+                key={r.full_name}
+                className="finding-item"
+                style={{
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 16,
+                  padding: "14px 16px",
+                  borderRadius: 10,
+                }}
+                onClick={() => {
+                  onSelectRepo(r);
+                  onClose();
+                }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 0 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    {r.source === "github" ? (
+                      <Github size={14} color="var(--fg-muted)" />
+                    ) : r.source === "workspace" ? (
+                      <HardDrive size={14} color="var(--emerald)" />
+                    ) : (
+                      <ShieldAlert size={14} color="var(--amber)" />
+                    )}
+
+                    <span style={{ fontSize: "14px", fontWeight: 600, color: "var(--fg-main)", letterSpacing: "-0.01em" }}>
+                      {r.full_name}
+                    </span>
+
+                    {r.private ? (
+                      <span className="brand-badge" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "10px" }}>
+                        <Lock size={9} /> Private
+                      </span>
+                    ) : (
+                      <span className="brand-badge" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: "10px" }}>
+                        <Globe size={9} /> Public
+                      </span>
+                    )}
+
+                    <span
+                      style={{
+                        fontSize: "10px",
+                        fontWeight: 600,
+                        textTransform: "uppercase",
+                        padding: "1px 6px",
+                        borderRadius: 4,
+                        background:
+                          r.source === "workspace"
+                            ? "var(--emerald-soft)"
+                            : r.source === "github"
+                            ? "var(--accent-soft)"
+                            : "var(--amber-soft)",
+                        color:
+                          r.source === "workspace"
+                            ? "var(--emerald)"
+                            : r.source === "github"
+                            ? "var(--accent)"
+                            : "var(--amber)",
+                      }}
+                    >
+                      {r.source === "workspace" ? "Local Workspace" : r.source === "github" ? "GitHub" : "Benchmark"}
+                    </span>
+                  </div>
+
+                  {r.description && (
+                    <p style={{ fontSize: "12px", color: "var(--fg-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                      {r.description}
+                    </p>
+                  )}
+
+                  <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: "11px", color: "var(--fg-dim)", marginTop: 2 }}>
+                    {r.language && (
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: "50%", background: langColor }} />
+                        <span>{r.language}</span>
+                      </span>
+                    )}
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <GitBranch size={11} /> {r.default_branch || "main"}
+                    </span>
+                    {r.updated_at && <span>{r.updated_at}</span>}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: "6px 12px", fontSize: "12px", gap: 6, flexShrink: 0 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectRepo(r);
+                    onClose();
+                  }}
+                >
+                  <span>Select</span>
+                  <ArrowRight size={12} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Footer */}
+        <div style={{ padding: "12px 24px", borderTop: "1px solid var(--border-subtle)", display: "flex", alignItems: "center", justifyContent: "space-between", background: "rgba(255, 255, 255, 0.01)" }}>
+          <span style={{ fontSize: "12px", color: "var(--fg-dim)" }}>
+            Showing {filtered.length} of {repoList.length} repositories
+          </span>
+          <button type="button" className="btn-secondary" onClick={onClose} style={{ fontSize: "12px", padding: "6px 12px" }}>
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
