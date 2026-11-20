@@ -218,3 +218,130 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
                 <span>Target Branch</span>
                 {fetchingBranches && (
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: "11px", color: "var(--accent)" }}>
+                    <Loader2 size={10} className="spin" /> detecting
+                  </span>
+                )}
+              </label>
+              <div className="input-box-wrapper">
+                <GitBranch size={15} className="input-icon" />
+                <select
+                  id="branch-select"
+                  className="select-input"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  disabled={busy || fetchingBranches}
+                >
+                  {branchesList.map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* ADVANCED SETTINGS ACCORDION */}
+          <div className="settings-drawer">
+            <button
+              type="button"
+              className="settings-toggle"
+              onClick={() => setShowAdvanced(!showAdvanced)}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <Lock size={13} color="var(--accent)" />
+                <span>Options & Credentials</span>
+              </span>
+              {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+
+            {showAdvanced && (
+              <div className="options-row">
+                <label className="checkbox-card" htmlFor="check-auto-pr">
+                  <input
+                    id="check-auto-pr"
+                    type="checkbox"
+                    checked={autoPr}
+                    onChange={(e) => setAutoPr(e.target.checked)}
+                    disabled={busy}
+                  />
+                  <div className="checkbox-text">
+                    <b>Autonomous Pull Request</b>
+                    <small>Push a verified <code>conduit/*</code> branch and open a PR immediately once review and tests pass.</small>
+                  </div>
+                </label>
+
+                {user?.has_token ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "13px", color: "var(--emerald)", padding: "10px 4px" }}>
+                    <Shield size={15} />
+                    <span>Connected as <b>@{user.login}</b> — Full repository access enabled for private cloning &amp; PR creation.</span>
+                  </div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1 }}>
+                    <div className="input-group">
+                      <label className="input-label" htmlFor="custom-pat-input">
+                        <span>Personal Access Token</span>
+                        <button
+                          type="button"
+                          onClick={onOpenAuth}
+                          style={{ color: "var(--accent)", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                        >
+                          <Github size={11} />
+                          <span>Continue with GitHub</span>
+                        </button>
+                      </label>
+                      <input
+                        id="custom-pat-input"
+                        type="password"
+                        className="text-input"
+                        placeholder="ghp_... (needed for private repos or auto-PR)"
+                        value={customPat}
+                        onChange={(e) => setCustomPat(e.target.value)}
+                        disabled={busy}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* LAUNCH BAR */}
+          <div className="launch-bar">
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "12px", color: "var(--fg-dim)" }}>
+              <GitPullRequest size={14} color="var(--emerald)" />
+              <span>Clones to persistent local workspace · writes fixes in place</span>
+            </div>
+
+            <button
+              id="btn-launch-pipeline"
+              type="submit"
+              className="btn-primary"
+              disabled={busy || !repoUrl.trim()}
+            >
+              {busy ? (
+                <>
+                  <Loader2 size={15} className="spin" />
+                  <span>Remediating...</span>
+                </>
+              ) : (
+                <>
+                  <Play size={14} fill="currentColor" />
+                  <span>Launch Remediation</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <RepoExplorerModal
+        isOpen={isExplorerOpen}
+        onClose={() => setIsExplorerOpen(false)}
+        onSelectRepo={handleSelectRepo}
+        user={user}
+        onOpenAuth={onOpenAuth}
+      />
+    </section>
+  );
+}
