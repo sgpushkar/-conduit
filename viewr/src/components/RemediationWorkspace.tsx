@@ -87,3 +87,79 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
     }
   };
 
+  return (
+    <section className="results-card" id="remediation-workspace">
+      {/* VERDICT BANNER */}
+      <div className={`verdict-banner ${run.verified ? "verified" : run.state === "failed" || run.state === "rejected" ? "failed" : "neutral"}`}>
+        <div className="verdict-left">
+          <div className="verdict-icon">
+            {run.pr_url ? (
+              <GitPullRequest size={18} />
+            ) : run.verified ? (
+              <ShieldCheck size={18} />
+            ) : run.state === "rejected" ? (
+              <XCircle size={18} />
+            ) : (
+              <ShieldAlert size={18} />
+            )}
+          </div>
+          <div>
+            <h3 className="verdict-title">
+              {run.pr_url
+                ? "Pull Request Successfully Created"
+                : isAwaitingApproval
+                  ? "Remediation Applied & Verified Locally"
+                  : run.state === "rejected"
+                    ? "Remediation Rejected by User"
+                    : run.state === "failed"
+                      ? "Pipeline Run Failed"
+                      : run.state === "completed"
+                        ? "Pipeline Run Completed"
+                        : "Remediation in Progress"}
+            </h3>
+            <p className="verdict-subtitle">
+              {run.pr_url ? (
+                <a href={run.pr_url} target="_blank" rel="noreferrer" style={{ color: "var(--accent)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  {run.pr_url} <ExternalLink size={11} />
+                </a>
+              ) : isAwaitingApproval ? (
+                "Fixes applied to local repository workspace. Review changes below and choose your push action."
+              ) : run.error ? (
+                run.error
+              ) : (
+                run.history[run.history.length - 1]?.note || "Executing active pipeline stage."
+              )}
+            </p>
+          </div>
+        </div>
+
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          {run.patch?.diff && (
+            <button
+              className="btn-secondary"
+              onClick={handleDownloadPatch}
+              id="btn-download-patch"
+              type="button"
+            >
+              <Download size={13} />
+              <span>Download .patch</span>
+            </button>
+          )}
+
+          {isTerminal && (
+            <button className="btn-secondary" onClick={onReset} id="btn-start-another">
+              <RefreshCw size={12} />
+              <span>New Scan</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {actionError && (
+        <div className="alert-error" role="alert">
+          <AlertTriangle size={15} />
+          <span>{actionError}</span>
+        </div>
+      )}
+
+      {/* "READY TO PUSH?" INTERACTIVE DECISION CARD */}
