@@ -163,3 +163,185 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
       )}
 
       {/* "READY TO PUSH?" INTERACTIVE DECISION CARD */}
+      {isAwaitingApproval && !run.pr_url && (
+        <div className="approval-panel" id="panel-push-decision" style={{ gap: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <CheckCircle2 size={16} color="var(--emerald)" />
+              <h4 style={{ fontSize: "15px", fontWeight: 600 }}>Ready to Push Changes?</h4>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "12px", color: "var(--fg-muted)" }}>
+              <span>Branch:</span>
+              <code style={{ color: "var(--accent)", background: "rgba(255, 255, 255, 0.05)", padding: "2px 7px", borderRadius: 4 }}>
+                {run.branch || branch}
+              </code>
+              {run.commit_sha && (
+                <code style={{ color: "var(--fg-dim)", background: "rgba(255, 255, 255, 0.03)", padding: "2px 6px", borderRadius: 4 }}>
+                  {run.commit_sha.slice(0, 7)}
+                </code>
+              )}
+            </div>
+          </div>
+
+          {/* Local Workspace Path on Disk */}
+          {run.local_path && (
+            <div
+              style={{
+                background: "rgba(0, 0, 0, 0.35)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 8,
+                padding: "10px 14px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 12,
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <Folder size={14} color="var(--emerald)" style={{ flexShrink: 0 }} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: "11px", color: "var(--fg-dim)" }}>Cloned Workspace on Disk:</div>
+                  <div style={{ fontSize: "12px", fontFamily: "var(--font-mono)", color: "var(--fg-main)", textOverflow: "ellipsis", overflow: "hidden", whiteSpace: "nowrap" }}>
+                    {run.local_path}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleCopyPath}
+                style={{ fontSize: "11px", padding: "4px 8px", gap: 4, flexShrink: 0 }}
+              >
+                <Copy size={11} />
+                <span>{copiedPath ? "Copied" : "Copy Path"}</span>
+              </button>
+            </div>
+          )}
+
+          {/* Interactive Decision Actions */}
+          <div style={{ display: "flex", flexDirection: "column", gap: 12, paddingTop: 4 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+              {/* Option 1: Push & Open PR */}
+              <button
+                id="btn-confirm-approve"
+                className="btn-primary"
+                disabled={approving}
+                onClick={() => handleAction("pr")}
+              >
+                {approving ? <Loader2 size={14} className="spin" /> : <GitPullRequest size={14} />}
+                <span>Push & Open PR</span>
+              </button>
+
+              {/* Option 2: Push Branch Only */}
+              <button
+                id="btn-push-branch-only"
+                className="btn-secondary"
+                disabled={approving}
+                onClick={() => handleAction("branch")}
+              >
+                <GitBranch size={13} />
+                <span>Push Branch Only</span>
+              </button>
+
+              {/* Option 3: Keep Local Only */}
+              <button
+                id="btn-keep-local"
+                className="btn-secondary"
+                disabled={approving}
+                onClick={() => handleAction("local")}
+              >
+                <HardDrive size={13} color="var(--emerald)" />
+                <span>Keep Local Only</span>
+              </button>
+
+              {/* Option 4: Discard Changes */}
+              <button
+                id="btn-reject-patch"
+                className="btn-danger"
+                disabled={approving}
+                onClick={() => handleAction("discard")}
+              >
+                <XCircle size={13} />
+                <span>Discard</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowPrOptions(!showPrOptions)}
+                style={{ color: "var(--accent)", fontSize: "12px", marginLeft: "auto", textDecoration: "underline" }}
+              >
+                {showPrOptions ? "Hide PR Details" : "Edit PR Branch & Title"}
+              </button>
+            </div>
+
+            {/* Expandable PR Options */}
+            {showPrOptions && (
+              <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-subtle)", borderRadius: 10, padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
+                <div className="approval-grid">
+                  <div className="input-group">
+                    <label className="input-label" htmlFor="input-pr-branch">
+                      <span>Remediation Branch</span>
+                    </label>
+                    <input
+                      id="input-pr-branch"
+                      className="text-input"
+                      value={branch}
+                      onChange={(e) => setBranch(e.target.value)}
+                      disabled={approving}
+                    />
+                  </div>
+
+                  <div className="input-group">
+                    <label className="input-label" htmlFor="input-pr-title">
+                      <span>Commit & PR Title</span>
+                    </label>
+                    <input
+                      id="input-pr-title"
+                      className="text-input"
+                      value={commitMsg}
+                      onChange={(e) => setCommitMsg(e.target.value)}
+                      disabled={approving}
+                    />
+                  </div>
+                </div>
+
+                {!run.policy.actions.some((a) => a.includes("token")) && (
+                  <div className="input-group">
+                    <label className="input-label" htmlFor="input-approval-pat">
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                        <Lock size={12} color="var(--accent)" />
+                        <span>GitHub Token (Required if pushing without session login)</span>
+                      </span>
+                      {onOpenAuth ? (
+                        <button
+                          type="button"
+                          onClick={onOpenAuth}
+                          style={{ color: "var(--accent)", fontSize: "11px", display: "inline-flex", alignItems: "center", gap: 4 }}
+                        >
+                          <Github size={11} />
+                          <span>Continue with GitHub</span>
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: "11px", color: "var(--fg-dim)" }}>repo scope required</span>
+                      )}
+                    </label>
+                    <input
+                      id="input-approval-pat"
+                      type="password"
+                      className="text-input"
+                      placeholder="ghp_... (used only for this push)"
+                      value={patToken}
+                      onChange={(e) => setPatToken(e.target.value)}
+                      disabled={approving}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* DASHBOARD TABS */}
+      <div className="dashboard-tabs">
+        <button
