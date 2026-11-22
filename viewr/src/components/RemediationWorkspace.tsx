@@ -459,3 +459,124 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
       )}
 
       {/* TAB 3: REVIEWER AUDIT */}
+      {activeTab === "review" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {run.review ? (
+            <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-subtle)", borderRadius: 12, padding: "18px", display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span style={{ fontSize: "13px", color: "var(--fg-dim)" }}>Verdict:</span>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    textTransform: "uppercase",
+                    padding: "2px 8px",
+                    borderRadius: 5,
+                    background: run.review.verdict === "approved" ? "var(--emerald-soft)" : "var(--crimson-soft)",
+                    color: run.review.verdict === "approved" ? "var(--emerald)" : "var(--crimson)",
+                    border: `1px solid ${run.review.verdict === "approved" ? "var(--emerald-border)" : "var(--crimson-border)"}`,
+                  }}
+                >
+                  {run.review.verdict}
+                </span>
+              </div>
+
+              <div>
+                <span style={{ fontSize: "13px", fontWeight: 600, color: "var(--fg-main)", display: "block", marginBottom: 2 }}>Review Summary:</span>
+                <p style={{ fontSize: "13px", color: "var(--fg-muted)", lineHeight: 1.5 }}>{run.review.summary}</p>
+              </div>
+
+              {run.review.issues.length > 0 && (
+                <div style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 10 }}>
+                  <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--amber)", display: "block", marginBottom: 4 }}>Identified Concerns:</span>
+                  <ul style={{ paddingLeft: 16, fontSize: "12px", color: "var(--fg-muted)", display: "flex", flexDirection: "column", gap: 3 }}>
+                    {run.review.issues.map((issue, idx) => (
+                      <li key={idx}>{issue}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p style={{ color: "var(--fg-muted)", fontSize: "13px", padding: "12px 0" }}>
+              Awaiting Reviewer Agent audit pass...
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: SANDBOX TESTS */}
+      {activeTab === "tests" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {(!run.tests || run.tests.checks.length === 0) && (
+            <p style={{ color: "var(--fg-muted)", fontSize: "13px", padding: "12px 0" }}>
+              Tests execute in an isolated container sandbox without network access.
+            </p>
+          )}
+
+          {run.tests?.checks.map((chk, idx) => (
+            <div
+              key={idx}
+              style={{
+                background: "#06070a",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 10,
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "8px 14px",
+                  background: "rgba(255, 255, 255, 0.02)",
+                  borderBottom: "1px solid var(--border-subtle)",
+                  fontSize: "12px",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span
+                    style={{
+                      fontSize: "10px",
+                      fontWeight: 700,
+                      textTransform: "uppercase",
+                      padding: "1px 6px",
+                      borderRadius: 4,
+                      background: chk.status === "passed" ? "var(--emerald-soft)" : "var(--crimson-soft)",
+                      color: chk.status === "passed" ? "var(--emerald)" : "var(--crimson)",
+                    }}
+                  >
+                    {chk.status}
+                  </span>
+                  <b>{chk.name}</b>
+                </div>
+                {chk.exit_code !== null && (
+                  <span style={{ fontSize: "11px", color: "var(--fg-dim)", fontFamily: "var(--font-mono)" }}>
+                    code {chk.exit_code}
+                  </span>
+                )}
+              </div>
+
+              <pre
+                style={{
+                  margin: 0,
+                  padding: "12px 14px",
+                  fontSize: "12px",
+                  fontFamily: "var(--font-mono)",
+                  color: "#94a3b8",
+                  maxHeight: "240px",
+                  overflow: "auto",
+                  lineHeight: 1.5,
+                }}
+              >
+                {chk.command && `$ ${chk.command}\n`}
+                {chk.output || "No console output recorded."}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
