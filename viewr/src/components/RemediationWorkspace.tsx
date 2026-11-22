@@ -345,3 +345,117 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
       {/* DASHBOARD TABS */}
       <div className="dashboard-tabs">
         <button
+          className={`tab-btn ${activeTab === "findings" ? "active" : ""}`}
+          onClick={() => setActiveTab("findings")}
+          id="tab-findings"
+        >
+          <AlertTriangle size={13} />
+          <span>Findings</span>
+          {run.scan && <span className="tab-count">{run.scan.findings.length}</span>}
+        </button>
+
+        <button
+          className={`tab-btn ${activeTab === "diff" ? "active" : ""}`}
+          onClick={() => setActiveTab("diff")}
+          id="tab-diff"
+        >
+          <FileCode size={13} />
+          <span>Unified Diff</span>
+          {run.patch && <span className="tab-count">{run.files.length || 1}</span>}
+        </button>
+
+        <button
+          className={`tab-btn ${activeTab === "review" ? "active" : ""}`}
+          onClick={() => setActiveTab("review")}
+          id="tab-review"
+        >
+          <ShieldCheck size={13} />
+          <span>Reviewer Audit</span>
+        </button>
+
+        <button
+          className={`tab-btn ${activeTab === "tests" ? "active" : ""}`}
+          onClick={() => setActiveTab("tests")}
+          id="tab-tests"
+        >
+          <Terminal size={13} />
+          <span>Sandbox Tests</span>
+          {run.tests && <span className="tab-count">{run.tests.checks.length}</span>}
+        </button>
+      </div>
+
+      {/* TAB 1: FINDINGS */}
+      {activeTab === "findings" && (
+        <div className="findings-list">
+          {(!run.scan || run.scan.findings.length === 0) && (
+            <p style={{ color: "var(--fg-muted)", fontSize: "13px", padding: "12px 0" }}>
+              {run.scan?.note || "Scanning repository with Semgrep SAST..."}
+            </p>
+          )}
+
+          {run.scan?.findings.map((f) => (
+            <div key={f.id} className="finding-item" id={`finding-${f.id}`}>
+              <div className={`sev-badge ${f.severity.toLowerCase()}`}>
+                {f.severity}
+              </div>
+              <div className="finding-content">
+                <div className="finding-title">
+                  {f.file}:{f.line}
+                </div>
+                <div className="finding-rule">
+                  {f.rule}
+                </div>
+                <p className="finding-msg">{f.message}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* TAB 2: DIFF VIEWER */}
+      {activeTab === "diff" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          {run.patch?.explanation && (
+            <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-subtle)", borderRadius: 10, padding: "12px 16px", fontSize: "13px", color: "var(--fg-main)" }}>
+              <span style={{ color: "var(--accent)", fontWeight: 600, display: "block", marginBottom: 2 }}>Coder Rationale:</span>
+              <span style={{ color: "var(--fg-muted)" }}>{run.patch.explanation}</span>
+            </div>
+          )}
+
+          {run.patch?.diff ? (
+            <div className="diff-container">
+              <div className="diff-header">
+                <span>{run.files.join(", ")}</span>
+                <button
+                  onClick={handleCopyDiff}
+                  style={{ color: "var(--fg-muted)", display: "inline-flex", alignItems: "center", gap: 4, fontSize: "12px" }}
+                >
+                  <Copy size={12} />
+                  <span>{copiedDiff ? "Copied" : "Copy"}</span>
+                </button>
+              </div>
+              <div className="diff-code">
+                {run.patch.diff.split("\n").map((line, idx) => {
+                  const isAdd = line.startsWith("+") && !line.startsWith("+++");
+                  const isDel = line.startsWith("-") && !line.startsWith("---");
+                  const isHunk = line.startsWith("@@");
+                  return (
+                    <span
+                      key={idx}
+                      className={`diff-line ${isAdd ? "add" : isDel ? "del" : isHunk ? "hunk" : ""}`}
+                    >
+                      {line || " "}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <p style={{ color: "var(--fg-muted)", fontSize: "13px", padding: "12px 0" }}>
+              {run.patch?.note || "Awaiting Coder Agent to synthesize patch..."}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: REVIEWER AUDIT */}
