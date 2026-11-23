@@ -84,3 +84,68 @@ export default function App() {
     return () => window.clearInterval(pollTimer.current);
   }, [activeRun?.id, activeRun?.state]);
 
+  const handleLaunch = async (repoUrl: string, branch: string, autoPr: boolean, patToken?: string) => {
+    setBusy(true);
+    setGlobalError("");
+    try {
+      // If a custom token was entered in this run, authenticate session first
+      if (patToken) {
+        const u = await tokenLogin(patToken);
+        setUser(u);
+      }
+      const newRun = await createRun(repoUrl, branch || null, autoPr);
+      setActiveRun(newRun);
+    } catch (err) {
+      setGlobalError(err instanceof Error ? err.message : "Failed to launch remediation pipeline");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="app-root">
+      <Navbar
+        user={user}
+        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onUserUpdate={initUser}
+      />
+
+      <main className="app-container">
+        {globalError && (
+          <div className="alert-error" role="alert" style={{ maxWidth: 980, margin: "0 auto", width: "100%" }}>
+            <span>{globalError}</span>
+          </div>
+        )}
+
+        <ScannerHero
+          user={user}
+          onLaunch={handleLaunch}
+          busy={busy}
+          onOpenAuth={() => setIsAuthModalOpen(true)}
+        />
+
+        {activeRun && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+            <PipelineBoard run={activeRun} />
+            <RemediationWorkspace
+              run={activeRun}
+              onRunUpdate={setActiveRun}
+              onReset={() => setActiveRun(null)}
+              onOpenAuth={() => setIsAuthModalOpen(true)}
+            />
+          </div>
+        )}
+
+        <ArchitecturePrinciples />
+      </main>
+
+      <TokenModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        onSuccess={initUser}
+        oauthConfigured={config.github_configured}
+        user={user}
+      />
+    </div>
+  );
+}
