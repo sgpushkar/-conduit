@@ -51,3 +51,39 @@ Note: this uses Python equivalents (SQLAlchemy 2 + asyncpg + Alembic, arq) rathe
 GitHub App installation flow, persistent storage (runs and sessions are in memory, single process), rate limiting, frontend automated tests, a separate security rescan check (the Tester runs the project's tests only), targeted regression test generation, per-run workspace resource quotas beyond Docker limits, branch-protection awareness.
 
 ## Structure
+`viewr/` frontend, `orchestr/` backend, this README.
+
+## Prerequisites
+Python 3.11+, Node 18+, git, Docker (for sandboxed tests and optional Postgres/Redis). Optional but needed for real runs: Semgrep, Docker, an LLM API key.
+
+## Setup
+Backend, from `conduit/orchestr`:
+```
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # fill in LLM_API_KEY and LLM_MODEL
+uvicorn app.main:app --reload --port 8000
+pytest
+```
+Frontend, from `conduit/viewr`:
+```
+npm install
+npm run dev      # http://localhost:5173
+npm run build
+```
+Set `VITE_API_URL` if the backend isn't at `http://localhost:8000`.
+
+## Environment variables (`orchestr/.env`)
+`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `OAUTH_REDIRECT_URI`, `FRONTEND_URL`, `ENV`, `SESSION_TTL_SECONDS`, `MAX_ATTEMPTS`, `CORS_ORIGINS`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_API_URL`, `SEMGREP_CONFIG`, `ALLOW_DOCKER_TESTS`, `STEP_TIMEOUT_SECONDS`. See `.env.example`.
+
+## API (docs at `/docs`)
+`/auth/github/login|callback`, `/auth/demo`, `/auth/logout`, `/api/me`, `/api/repositories[/{owner}/{repo}/branches]`, `POST /api/runs`, `/api/runs/{id}` + `/report|/diff|/approve|/reject|/cancel|/revoke-automation|/pull-request`, `/health`
+
+## Demo
+Start both servers, open the frontend, click Start demo mode (or sign in with GitHub), pick a repo, press Scan. In demo mode the run uses the fixture repo. If Semgrep is not installed the run fails at the scan step and says so; without an LLM key it fails at the Coder step.
+
+## Security notes
+Repo content is treated as untrusted and wrapped in prompts as data. Tests run only in Docker with `--network none`, dropped capabilities, and memory/CPU/pid limits. Semgrep runs on the host as static analysis only. Git hooks are disabled for clones. Known gaps: no auth on the API, no rate limiting, in-memory storage, prompt injection is mitigated but not eliminated, and dependency-installing test suites will fail without network.
+
+## Future scope
+PR creation with least-privilege GitHub auth, persistence, streaming status, private repos, a fixtures mode.
