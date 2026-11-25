@@ -27,5 +27,12 @@ class GitHub:
     async def repo(self, o, r): return await self._req("GET", f"/repos/{o}/{r}")
     async def branches(self, o, r): return await self._req("GET", f"/repos/{o}/{r}/branches", params={"per_page": 100})
     async def branch_sha(self, o, r, b): return (await self._req("GET", f"/repos/{o}/{r}/branches/{b}"))["commit"]["sha"]
+    async def branch_protection(self, o, r, b):
+        try:
+            return await self._req("GET", f"/repos/{o}/{r}/branches/{b}/protection")
+        except GitHubError as e:
+            if e.status in (403, 404):
+                return None
+            raise
     async def create_pr(self, o, r, head, base, title, body):
         return await self._req("POST", f"/repos/{o}/{r}/pulls", json={"head": head, "base": base, "title": title, "body": body})
