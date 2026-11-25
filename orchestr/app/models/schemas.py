@@ -59,6 +59,16 @@ class Patch(BaseModel):
     note: str = ""
 
 
+class PatchAttempt(BaseModel):
+    attempt: int
+    diff: str = ""
+    explanation: str = ""
+    files: list[str] = []
+    review_verdict: Optional[str] = None
+    review_summary: str = ""
+    tests_passed: Optional[bool] = None
+
+
 class Review(BaseModel):
     status: Literal["ok", "unavailable", "failed"]
     verdict: Optional[Literal["approved", "changes_requested", "rejected"]] = None
@@ -97,6 +107,7 @@ class RunCreate(BaseModel):
     repo_url: str
     ref: Optional[str] = None
     auto_pr: bool = False  # pre-authorized automation; off by default
+    generate_regression_test: bool = False
 
     @field_validator("repo_url")
     @classmethod
@@ -126,9 +137,11 @@ class Run(BaseModel):
     demo: bool = False
     base_sha: str = ""
     attempts: int = 0
+    patch_history: list[PatchAttempt] = []
     files: list[str] = []
     local_path: Optional[str] = None
     branch: Optional[str] = None
     commit_sha: Optional[str] = None
+    generate_regression_test: bool = False
     policy: dict = {"auto_pr": False, "actions": []}
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
