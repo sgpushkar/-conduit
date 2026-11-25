@@ -1,5 +1,6 @@
 import re
 from pathlib import Path
+from app import config
 from app.models.schemas import Finding, Patch, ScanResult
 from app.services import llm
 from app.services.proc import run_cmd
@@ -27,6 +28,49 @@ SYS = (
 )
 
 
+def _safe_target_path(workdir: Path, file_rel: str) -> Path | None:
+    """Resolve a relative path inside workdir and reject traversal outside it."""
+    root = workdir.resolve()
+    rel = file_rel.strip().strip("`").strip("'").strip('"').strip()
+    if not rel:
+        return None
+    candidate = (root / rel).resolve()
+    if root in candidate.parents and candidate.is_file():
+        return candidate
+    if not Path(rel).is_absolute():
+        matches = [p.resolve() for p in workdir.glob(f"**/{Path(rel).name}") if p.is_file()]
+        for m in matches:
+            if root in m.parents:
+                return m
+    return None
+
+
+def extract_windowed_context(content: str, findings: list[Finding], radius: int = 45, max_chars: int = 8000) -> str:
+    """Return full file content if small, or merged line windows around findings for large files."""
+    if len(content) <= max_chars:
+        return content
+    lines = content.splitlines()
+    total = len(lines)
+    ranges: list[tuple[int, int]] = []
+    for f in findings:
+        center = max(1, f.line or 1)
+        start = max(1, center - radius)
+        end = min(total, center + radius)
+        if ranges and start <= ranges[-1][1] + 5:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], end))
+        else:
+            ranges.append((start, end))
+    if not ranges:
+        return content[:max_chars]
+
+    chunks = []
+    for start, end in ranges:
+        snippet = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start, end + 1))
+        chunks.append(f"--- Lines {start}-{end} of {total} ---\n{snippet}")
+    joined = "\n\n".join(chunks)
+    return joined[:max_chars]
+
+
 def apply_search_replace_blocks(workdir: Path, text: str) -> list[Path]:
     """Applies SEARCH/REPLACE blocks to files in workdir with exact and whitespace-tolerant matching."""
     pattern = r"(?:FILE|File):\s*([^\n\r]+)[\r\n]+<<<<<<< SEARCH[\r\n]+([\s\S]*?)[\r\n]+=======[\r\n]+([\s\S]*?)[\r\n]+>>>>>>> REPLACE"
@@ -36,14 +80,8 @@ def apply_search_replace_blocks(workdir: Path, text: str) -> list[Path]:
 
     modified: list[Path] = []
     for file_rel, search_block, replace_block in blocks:
-        file_rel = file_rel.strip().strip("`").strip("'").strip('"').strip()
-        f_path = workdir / file_rel
-        if not f_path.is_file():
-            candidates = [p for p in workdir.glob(f"**/{Path(file_rel).name}") if p.is_file()]
-            if candidates:
-                f_path = candidates[0]
-
-        if f_path.is_file():
+        f_path = _safe_target_path(workdir, file_rel)
+        if f_path and f_path.is_file():
             content = f_path.read_text(encoding="utf-8", errors="replace")
             norm_content = content.replace("\r\n", "\n")
             norm_search = search_block.replace("\r\n", "\n").strip("\n")
@@ -90,7 +128,71 @@ def extract_diff(raw: str) -> tuple[str, str]:
     return extracted + "\n", why.strip()
 
 
-async def patch(workdir: Path, scan: ScanResult, feedback: str | None = None) -> Patch:
+async def _patch_batch(
+    workdir: Path,
+    batch_findings: list[Finding],
+    feedback: str | None = None,
+    generate_regression_test: bool = False,
+) -> tuple[bool, str, str]:
+    """Generate and apply a single batch of remediations in workdir."""
+    files_to_findings: dict[str, list[Finding]] = {}
+    for f in batch_findings:
+        files_to_findings.setdefault(f.file, []).append(f)
+
+    ctx = []
+    for rel_file, f_list in files_to_findings.items():
+        p = workdir / rel_file
+        if p.is_file() and workdir.resolve() in p.resolve().parents:
+            raw_content = p.read_text(encoding="utf-8", errors="replace")
+            content = extract_windowed_context(raw_content, f_list)
+            findings_summary = "\n".join(
+                f"- Finding [{f.id}] [{f.severity}] Rule '{f.rule}' (line {f.line}): {f.message}"
+                for f in f_list
+            )
+            ctx.append(
+                f"### Target File: {rel_file}\nVulnerabilities to remediate:\n{findings_summary}\n\n"
+                f"File context:\n```\n{content}\n```"
+            )
+
+    user_prompt = (
+        "\n\n".join(ctx)
+        + "\n\nCRITICAL: Provide clear, working remediations for all target files with actionable vulnerabilities. Do NOT add uninstalled packages."
+    )
+    if generate_regression_test:
+        user_prompt += "\nAdditionally, include a targeted unit/regression test verifying the security fix if tests exist in the repository."
+    if feedback:
+        user_prompt += f"\n\nPREVIOUS ATTEMPT REVIEWER FEEDBACK (you MUST fix these specific issues):\n{feedback}"
+
+    raw = await llm.complete(SYS, user_prompt)
+    diff_part, _, why = raw.partition("---EXPLANATION---")
+    why = why.strip()
+
+    # Strategy 1: SEARCH/REPLACE blocks applied directly inside workdir
+    if "<<<<<<< SEARCH" in diff_part:
+        modified = apply_search_replace_blocks(workdir, diff_part)
+        if modified:
+            c, git_diff = await run_cmd(["git", "diff"], cwd=workdir)
+            if c == 0 and git_diff.strip():
+                return True, why, ""
+
+    # Strategy 2: Standard or fuzzy unified diff applied in-place
+    diff, extracted_why = extract_diff(raw)
+    why = why or extracted_why
+    patch_file = workdir / ".conduit.patch"
+    patch_file.write_text(diff, encoding="utf-8")
+    code, out = await run_cmd(["git", "apply", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
+    patch_file.unlink(missing_ok=True)
+    if code == 0:
+        return True, why, ""
+    return False, diff, out
+
+
+async def patch(
+    workdir: Path,
+    scan: ScanResult,
+    feedback: str | None = None,
+    generate_regression_test: bool = False,
+) -> Patch:
     # Prioritize application source code files over test harness files
     def is_test(fpath: str) -> bool:
         low = fpath.lower().replace("\\", "/")
@@ -101,66 +203,49 @@ async def patch(workdir: Path, scan: ScanResult, feedback: str | None = None) ->
     test_findings = [f for f in scan.findings if is_test(f.file)]
     src_findings.sort(key=lambda f: SEV.get(f.severity.lower(), 1), reverse=True)
     test_findings.sort(key=lambda f: SEV.get(f.severity.lower(), 1), reverse=True)
-    targets = (src_findings or test_findings)[:5]
+    targets = (src_findings or test_findings)[:config.MAX_FINDINGS_PER_RUN]
+    if not targets:
+        return Patch(status="failed", note="No actionable target findings to patch")
 
-    # Group findings by file to avoid duplicated prompt context
-    files_to_findings: dict[str, list[Finding]] = {}
-    for f in targets:
-        files_to_findings.setdefault(f.file, []).append(f)
-
-    ctx = []
-    for rel_file, f_list in files_to_findings.items():
-        p = workdir / rel_file
-        if p.is_file() and workdir.resolve() in p.resolve().parents:
-            content = p.read_text(encoding="utf-8", errors="replace")[:6000]
-            findings_summary = "\n".join(f"- Finding [{f.id}] [{f.severity}] Rule '{f.rule}' (line {f.line}): {f.message}" for f in f_list)
-            ctx.append(f"### Target File: {rel_file}\nVulnerabilities to remediate:\n{findings_summary}\n\nCurrent file content:\n```\n{content}\n```")
-
-    user_prompt = "\n\n".join(ctx) + "\n\nCRITICAL: Provide clear, working remediations for all target files with actionable vulnerabilities. Do NOT add uninstalled npm packages."
-    if feedback:
-        user_prompt += f"\n\nPREVIOUS ATTEMPT REVIEWER FEEDBACK (you MUST fix these specific issues):\n{feedback}"
-
+    explanations: list[str] = []
+    last_diff = ""
+    last_err = ""
+    batch_size = 5
     try:
-        raw = await llm.complete(SYS, user_prompt)
+        for i in range(0, len(targets), batch_size):
+            batch = targets[i:i + batch_size]
+            ok, payload, err = await _patch_batch(
+                workdir,
+                batch,
+                feedback=feedback if i == 0 else None,
+                generate_regression_test=generate_regression_test and i == 0,
+            )
+            if ok:
+                if payload:
+                    explanations.append(payload)
+            else:
+                last_diff = payload
+                last_err = err
+                if i == 0:
+                    await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
+                    return Patch(status="failed", diff=last_diff, note=f"Generated diff does not apply: {last_err[-300:]}")
     except llm.LLMUnavailable as e:
+        await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
         return Patch(status="unavailable", note=str(e))
     except Exception as e:
+        await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
         return Patch(status="failed", note=f"LLM call failed: {type(e).__name__}: {str(e)[:150]}")
 
-    diff_part, _, why = raw.partition("---EXPLANATION---")
-    why = why.strip()
+    c_diff, combined_diff = await run_cmd(["git", "diff"], cwd=workdir)
+    await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
+    if c_diff != 0 or not combined_diff.strip():
+        return Patch(status="failed", diff=last_diff, note=f"Generated diff does not apply: {last_err[-300:]}")
 
-    # Strategy 1: Check for SEARCH/REPLACE blocks in the LLM response
-    if "<<<<<<< SEARCH" in diff_part:
-        modified = apply_search_replace_blocks(workdir, diff_part)
-        if modified:
-            c, git_diff = await run_cmd(["git", "diff"], cwd=workdir)
-            await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
-            if c == 0 and git_diff.strip():
-                # Verify git apply cleanly accepts this patch
-                (workdir / ".conduit.patch").write_text(git_diff)
-                code, out = await run_cmd(["git", "apply", "--check", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
-                (workdir / ".conduit.patch").unlink(missing_ok=True)
-                if code == 0:
-                    return Patch(status="ok", diff=git_diff, explanation=why)
-
-    # Strategy 2: Standard Unified Diff
-    diff, extracted_why = extract_diff(raw)
-    why = why or extracted_why
-    (workdir / ".conduit.patch").write_text(diff)
+    patch_file = workdir / ".conduit.patch"
+    patch_file.write_text(combined_diff, encoding="utf-8")
     code, out = await run_cmd(["git", "apply", "--check", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
-    (workdir / ".conduit.patch").unlink(missing_ok=True)
+    patch_file.unlink(missing_ok=True)
     if code == 0:
-        return Patch(status="ok", diff=diff, explanation=why)
+        return Patch(status="ok", diff=combined_diff, explanation="\n\n".join(explanations))
 
-    # Strategy 3: Attempt fuzzy apply and generate clean git diff
-    (workdir / ".conduit.patch").write_text(diff)
-    c, _ = await run_cmd(["git", "apply", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
-    (workdir / ".conduit.patch").unlink(missing_ok=True)
-    if c == 0:
-        c2, clean_diff = await run_cmd(["git", "diff"], cwd=workdir)
-        await run_cmd(["git", "checkout", "--", "."], cwd=workdir)
-        if c2 == 0 and clean_diff.strip():
-            return Patch(status="ok", diff=clean_diff, explanation=why)
-
-    return Patch(status="failed", diff=diff, note=f"Generated diff does not apply: {out[-300:]}")
+    return Patch(status="failed", diff=combined_diff, note=f"Generated diff does not apply: {out[-300:]}")
