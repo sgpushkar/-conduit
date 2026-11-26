@@ -1,4 +1,4 @@
-from app.models.schemas import Run
+from app.models.schemas import Run, TERMINAL
 
 
 class MemoryStore:
@@ -15,6 +15,14 @@ class MemoryStore:
 
     async def get(self, run_id: str) -> Run | None:
         return self.runs.get(run_id)
+
+    async def list_runs(self, user_id: str, limit: int = 30) -> list[Run]:
+        rows = [r for r in self.runs.values() if r.user_id == user_id]
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[:limit]
+
+    async def count_active(self, user_id: str) -> int:
+        return sum(1 for r in self.runs.values() if r.user_id == user_id and r.state not in TERMINAL)
 
     async def is_cancelled(self, run_id: str) -> bool:
         return run_id in self._cancel
