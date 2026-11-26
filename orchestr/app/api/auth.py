@@ -4,7 +4,17 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from app import config
-from app.security.sessions import COOKIE, SESSIONS, Session, csrf, current, new_session, set_cookie
+from app.security.sessions import (
+    COOKIE,
+    Session,
+    csrf,
+    current,
+    delete_session,
+    load_session,
+    new_session,
+    save_session,
+    set_cookie,
+)
 from app.services.github import GitHub
 
 router = APIRouter(tags=["auth"])
@@ -19,6 +29,7 @@ async def login(request: Request):
         raise HTTPException(503, "GitHub OAuth is not configured. Use demo mode.")
     sid, s = new_session()
     s.oauth_state, s.verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
+    await save_session(sid, s)
     ch = base64.urlsafe_b64encode(hashlib.sha256(s.verifier.encode()).digest()).rstrip(b"=").decode()
     q = urlencode({"client_id": config.GITHUB_CLIENT_ID, "redirect_uri": config.OAUTH_REDIRECT_URI, "scope": "repo read:user",
                    "state": s.oauth_state, "code_challenge": ch, "code_challenge_method": "S256"})
@@ -31,7 +42,8 @@ async def login(request: Request):
 async def callback(request: Request, code: str = "", state: str = "", error: str = ""):
     if error:
         return RedirectResponse(f"{config.FRONTEND_URL}?auth_error={error}")
-    s = SESSIONS.get(request.cookies.get(COOKIE, ""))
+    sid = request.cookies.get(COOKIE, "")
+    s = await load_session(sid)
     if not s or not s.oauth_state or not secrets.compare_digest(state, s.oauth_state):
         raise HTTPException(400, "Invalid OAuth state")
     s.oauth_state = ""  # single use
@@ -45,6 +57,7 @@ async def callback(request: Request, code: str = "", state: str = "", error: str
     me = await GitHub(tok).me()
     s.token, s.login, s.user_id, s.verifier = tok, me["login"], str(me["id"]), ""
     s.avatar_url = me.get("avatar_url", "")
+    await save_session(sid, s)
     return RedirectResponse(config.FRONTEND_URL)
 
 
@@ -72,7 +85,8 @@ async def token_login(body: TokenLogin):
     s.user_id = str(user_info.get("id", "user"))
     s.avatar_url = user_info.get("avatar_url", "")
     s.demo = False
-    
+    await save_session(sid, s)
+
     resp = JSONResponse({"login": s.login, "user_id": s.user_id, "avatar_url": s.avatar_url, "demo": False, "csrf": s.csrf, "has_token": True})
     set_cookie(resp, sid)
     return resp
@@ -82,9 +96,10 @@ async def token_login(body: TokenLogin):
 async def guest_login():
     sid, s = new_session()
     s.login = "Workspace Analyst"
-    s.user_id = "analyst"
+    s.user_id = f"analyst_{secrets.token_hex(8)}"
     s.demo = False
     s.token = ""
+    await save_session(sid, s)
     resp = JSONResponse({"login": s.login, "user_id": s.user_id, "demo": False, "csrf": s.csrf, "has_token": False})
     set_cookie(resp, sid)
     return resp
@@ -96,6 +111,7 @@ async def demo(request: Request):
         raise HTTPException(403, "Demo mode is disabled when GitHub OAuth is configured")
     sid, s = new_session()
     s.login, s.user_id, s.demo = "demo-user (local demo, not a GitHub account)", "demo", True
+    await save_session(sid, s)
     resp = JSONResponse({"demo": True})
     set_cookie(resp, sid)
     return resp
@@ -103,7 +119,7 @@ async def demo(request: Request):
 
 @router.post("/auth/logout")
 async def logout(request: Request, s: Session = Depends(csrf)):
-    SESSIONS.pop(request.cookies.get(COOKIE, ""), None)
+    await delete_session(request.cookies.get(COOKIE, ""))
     return {"ok": True}
 
 
