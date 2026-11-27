@@ -1,10 +1,11 @@
-import asyncio, base64, re, shutil, tempfile
+import asyncio, base64, inspect, re, shutil, tempfile, time
 from datetime import datetime, timezone
 from pathlib import Path
 from app import config
 from app.agents import coder, reviewer, scanner, tester
-from app.models.schemas import ALLOWED, TERMINAL, Review, Run, RunCreate, RunState, StageEvent, TestReport
+from app.models.schemas import ALLOWED, TERMINAL, PatchAttempt, Review, Run, RunCreate, RunState, StageEvent, TestReport
 from app.security.validation import validate_ref
+from app.services.events import event_bus
 from app.services.github import GitHub
 from app.services.proc import run_cmd
 from app.services.store import MemoryStore
@@ -41,6 +42,8 @@ class Pipeline:
                 await run_cmd(["git", *a], cwd=dest)
             return
         args = ["git", "clone", "--no-tags", "--config", "core.hooksPath="]
+        if config.SHALLOW_CLONE:
+            args += ["--depth", "1"]
         if run.ref:
             args += ["--branch", run.ref]
         code, out = await run_cmd(args + ["--", run.repo_url, str(dest)], env=_auth_env(token))
@@ -95,6 +98,38 @@ def changed_files(diff: str) -> list[str]:
     return list(dict.fromkeys(files))
 
 
+def cleanup_workspaces(
+    workspace_dir: Path | None = None,
+    ttl_hours: int | None = None,
+    max_count: int | None = None,
+) -> int:
+    """Prune expired or excess cloned workspaces from disk to bound storage growth."""
+    root = workspace_dir or config.WORKSPACE_DIR
+    if not root.exists():
+        return 0
+    ttl = config.WORKSPACE_TTL_HOURS if ttl_hours is None else ttl_hours
+    cap = config.WORKSPACE_MAX_COUNT if max_count is None else max_count
+    now = time.time()
+    dirs = [d for d in root.iterdir() if d.is_dir()]
+    dirs.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+    removed = 0
+    for idx, d in enumerate(dirs):
+        age_hours = (now - d.stat().st_mtime) / 3600.0
+        if (ttl > 0 and age_hours > ttl) or (cap > 0 and idx >= cap):
+            shutil.rmtree(d, ignore_errors=True)
+            removed += 1
+    return removed
+
+
+def _accepts_extra_args(fn, min_positional: int) -> bool:
+    try:
+        sig = inspect.signature(fn)
+        params = list(sig.parameters.values())
+        return len(params) > min_positional or any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+    except (TypeError, ValueError):
+        return False
+
+
 class Orchestrator:
     def __init__(self, pipeline=None, gh=GitHub, store=None, queue=None):
         self.store, self.queue = store or MemoryStore(), queue
@@ -104,14 +139,21 @@ class Orchestrator:
         self.pipe, self.gh = pipeline or Pipeline(), gh
 
     def create(self, req: RunCreate, user_id="local", demo=False, token="") -> Run:
-        run = Run(repo_url=DEMO_URL if demo else req.repo_url, ref=req.ref, user_id=user_id, demo=demo,
-                  policy={"auto_pr": bool(req.auto_pr and not demo), "actions": []})
+        run = Run(
+            repo_url=DEMO_URL if demo else req.repo_url,
+            ref=req.ref,
+            user_id=user_id,
+            demo=demo,
+            generate_regression_test=req.generate_regression_test,
+            policy={"auto_pr": bool(req.auto_pr and not demo), "actions": []},
+        )
         run.history.append(StageEvent(state=RunState.queued, at=datetime.now(timezone.utc)))
         self.runs[run.id], self._tokens[run.id] = run, token
         return run
 
     async def start(self, run: Run, token: str = ""):
         await self.store.save(run)
+        event_bus.publish(run)
         if self.queue is not None:  # tokens cross Redis only encrypted
             from app.security import crypto
             await self.queue.enqueue_job("execute_run", run.id, crypto.encrypt(token) if token else "")
@@ -120,6 +162,18 @@ class Orchestrator:
 
     async def load(self, run_id: str):
         return await self.store.get(run_id) or self.runs.get(run_id)
+
+    async def list_runs(self, user_id: str, limit: int = 30) -> list[Run]:
+        if hasattr(self.store, "list_runs"):
+            return await self.store.list_runs(user_id, limit=limit)
+        rows = [r for r in self.runs.values() if r.user_id == user_id]
+        rows.sort(key=lambda r: r.created_at, reverse=True)
+        return rows[:limit]
+
+    async def count_active(self, user_id: str) -> int:
+        if hasattr(self.store, "count_active"):
+            return await self.store.count_active(user_id)
+        return sum(1 for r in self.runs.values() if r.user_id == user_id and r.state not in TERMINAL)
 
     def transition(self, run: Run, new: RunState, note: str = ""):
         if new not in ALLOWED[run.state]:
@@ -132,6 +186,7 @@ class Orchestrator:
             raise asyncio.CancelledError()
         self.transition(run, new, note)
         await self.store.save(run)
+        event_bus.publish(run)
 
     async def _fail(self, run: Run, msg: str, state=RunState.failed):
         if run.state not in TERMINAL:
@@ -140,48 +195,72 @@ class Orchestrator:
 
     async def _execute(self, run: Run):
         # Persistent workspace directory for in-place cloning and inspection
+        cleanup_workspaces()
         safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", run.repo_url.rstrip("/").split("/")[-1])
         repo_workspace = config.WORKSPACE_DIR / f"{safe_name}_{run.id[:8]}"
         repo_workspace.mkdir(parents=True, exist_ok=True)
         work = repo_workspace / "repo"
-        
+
         try:
             await self._go(run, RunState.cloning)
             await self.pipe.clone(run, work, self._tokens.get(run.id, ""))
             run.base_sha = await self.pipe.head_sha(work)
             run.local_path = str(work.resolve())
-            
+
             await self._go(run, RunState.scanning)
             run.scan = await self.pipe.scan(work)
             if run.scan.status != "ok":
                 return await self._fail(run, f"Scan {run.scan.status}: {run.scan.note}")
             if not run.scan.findings:
                 return await self._go(run, RunState.completed, "No findings; nothing to patch")
-                
+
             feedback = None
             for attempt in range(1, config.MAX_ATTEMPTS + 1):
                 run.attempts = attempt
                 await self._go(run, RunState.patching, f"attempt {attempt}")
-                run.patch = await self.pipe.patch(work, run.scan, feedback)
+                if _accepts_extra_args(self.pipe.patch, 3):
+                    run.patch = await self.pipe.patch(work, run.scan, feedback, run.generate_regression_test)
+                else:
+                    run.patch = await self.pipe.patch(work, run.scan, feedback)
                 if run.patch.status != "ok":
                     return await self._fail(run, f"Patch {run.patch.status}: {run.patch.note}")
                 run.files = changed_files(run.patch.diff)
-                
+
                 await self._go(run, RunState.reviewing)
-                run.review = await self.pipe.review(run.scan, run.patch)
+                if _accepts_extra_args(self.pipe.review, 2):
+                    run.review = await self.pipe.review(run.scan, run.patch, work)
+                else:
+                    run.review = await self.pipe.review(run.scan, run.patch)
                 if run.review.status != "ok":
                     return await self._fail(run, f"Review {run.review.status}: {run.review.summary}")
+
+                attempt_rec = PatchAttempt(
+                    attempt=attempt,
+                    diff=run.patch.diff,
+                    explanation=run.patch.explanation,
+                    files=list(run.files),
+                    review_verdict=run.review.verdict,
+                    review_summary=run.review.summary,
+                )
+
                 if run.review.verdict == "rejected":
+                    run.patch_history.append(attempt_rec)
                     return await self._go(run, RunState.rejected, "Reviewer rejected the patch")
                 if run.review.verdict == "changes_requested":
+                    run.patch_history.append(attempt_rec)
                     feedback = "; ".join(run.review.issues) or run.review.summary
                     if attempt == config.MAX_ATTEMPTS:
                         return await self._go(run, RunState.completed, "Changes still requested at retry limit; not verified")
                     continue
-                    
+
                 await self._go(run, RunState.testing)
-                run.tests = await self.pipe.test(work, run.patch.diff)
+                if _accepts_extra_args(self.pipe.test, 2):
+                    run.tests = await self.pipe.test(work, run.patch.diff, run.scan.findings)
+                else:
+                    run.tests = await self.pipe.test(work, run.patch.diff)
                 run.verified = compute_verdict(run.review, run.tests)
+                attempt_rec.tests_passed = run.verified
+                run.patch_history.append(attempt_rec)
                 if run.verified:
                     break
                 feedback = "\n".join(f"{c.name} {c.status}: {c.output[-1500:]}" for c in run.tests.checks if c.status == "failed")
@@ -271,6 +350,11 @@ class Orchestrator:
             raise PolicyError(403, "Your account lacks push permission on this repository")
         if await gh.branch_sha(o, r, base) != run.base_sha:
             raise PolicyError(409, "Base branch changed since the scan. Start a new run.")
+        if hasattr(gh, "branch_protection"):
+            prot = await gh.branch_protection(o, r, base)
+            if prot:
+                run.policy["branch_protected"] = True
+                run.policy["actions"].append(f"detected branch protection on {base}; publishing via {branch}")
 
         # Push directly from the preserved local workspace if available
         work = Path(run.local_path) if run.local_path and Path(run.local_path).exists() else None
