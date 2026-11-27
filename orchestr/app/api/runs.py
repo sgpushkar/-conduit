@@ -1,13 +1,17 @@
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
+from app import config
 from app.models.schemas import Run, RunCreate, RunState, TERMINAL
+from app.security.ratelimit import RateLimiter
 from app.security.sessions import Session, csrf, current
+from app.services.events import event_bus
 from app.services.github import GitHub, GitHubError
 from app.services.orchestrator import PolicyError, orchestrator as orch
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
+run_limiter = RateLimiter(config.RUN_RATE_LIMIT_PER_MINUTE, window_seconds=60)
 
 
 class Approval(BaseModel):
@@ -20,18 +24,24 @@ class Approval(BaseModel):
 
 async def _get(run_id: str, s: Session) -> Run:
     r = await orch.load(run_id)
-    if not r:
-        raise HTTPException(404, "Run not found")
-    # Allow if matching user or if both belong to local workspace analyst / demo sessions
-    same_local = (r.user_id in ("analyst", "local", "demo") or r.user_id.startswith("analyst_")) and \
-                 (s.user_id in ("analyst", "local", "demo") or s.user_id.startswith("analyst_"))
-    if r.user_id != s.user_id and not same_local:
+    if not r or r.user_id != s.user_id:
         raise HTTPException(404, "Run not found")
     return r
 
 
+@router.get("", response_model=list[Run])
+async def list_runs(limit: int = 30, s: Session = Depends(current)):
+    return await orch.list_runs(s.user_id, limit=max(1, min(limit, 100)))
+
+
 @router.post("", status_code=202, response_model=Run)
 async def create_run(req: RunCreate, s: Session = Depends(csrf)):
+    allowed, retry = await run_limiter.allow(f"runs:{s.user_id}")
+    if not allowed:
+        raise HTTPException(429, f"Rate limit exceeded. Try again in {retry}s.", headers={"Retry-After": str(retry)})
+    if config.MAX_ACTIVE_RUNS_PER_USER > 0 and await orch.count_active(s.user_id) >= config.MAX_ACTIVE_RUNS_PER_USER:
+        raise HTTPException(429, f"Concurrent run limit ({config.MAX_ACTIVE_RUNS_PER_USER}) reached for your session.")
+
     if s.token:
         o, r = req.repo_url.rstrip("/").split("/")[-2:]
         try:
@@ -56,6 +66,24 @@ async def create_run(req: RunCreate, s: Session = Depends(csrf)):
 @router.get("/{run_id}", response_model=Run)
 async def get_run(run_id: str, s: Session = Depends(current)):
     return await _get(run_id, s)
+
+
+@router.get("/{run_id}/events")
+async def stream_run_events(run_id: str, s: Session = Depends(current)):
+    r = await _get(run_id, s)
+
+    async def _gen():
+        async for payload in event_bus.subscribe(run_id, initial=r):
+            if payload:
+                yield f"event: run\ndata: {payload}\n\n"
+            else:
+                yield ": keepalive\n\n"
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/{run_id}/report")
