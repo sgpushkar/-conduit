@@ -30,21 +30,34 @@ export interface Check {
   output: string;
 }
 
+export interface PatchAttempt {
+  attempt: number;
+  diff: string;
+  explanation: string;
+  files: string[];
+  review_verdict?: string | null;
+  review_summary?: string;
+  tests_passed?: boolean | null;
+}
+
 export interface Run {
   id: string;
   repo_url: string;
   base_sha: string;
   attempts: number;
+  patch_history?: PatchAttempt[];
   files: string[];
   local_path?: string | null;
   branch?: string | null;
   commit_sha?: string | null;
   demo: boolean;
-  policy: { auto_pr: boolean; actions: string[] };
+  generate_regression_test?: boolean;
+  policy: { auto_pr: boolean; actions: string[]; branch_protected?: boolean };
   state: State;
   verified: boolean;
   error: string;
   pr_url: string | null;
+  created_at?: string;
   history: { state: State; at: string; note: string }[];
   scan: { status: string; note: string; findings: Finding[] } | null;
   patch: { status: string; diff: string; explanation: string; note: string } | null;
@@ -155,7 +168,12 @@ export const branches = (full: string) => f<string[]>(`/api/repositories/${full}
 export const branchesByUrl = (repo_url: string) =>
   f<string[]>(`/api/repositories/branches-by-url?repo_url=${encodeURIComponent(repo_url)}`);
 
-export const createRun = async (repo_url: string, ref: string | null, auto_pr: boolean) => {
+export const createRun = async (
+  repo_url: string,
+  ref: string | null,
+  auto_pr: boolean,
+  generate_regression_test = false
+) => {
   if (!csrf) {
     try {
       const u = await me();
@@ -165,11 +183,36 @@ export const createRun = async (repo_url: string, ref: string | null, auto_pr: b
       csrf = g.csrf;
     }
   }
-  return post<Run>("/api/runs", { repo_url, ref, auto_pr });
+  return post<Run>("/api/runs", { repo_url, ref, auto_pr, generate_regression_test });
 };
 
+export const listRuns = (limit = 20) => f<Run[]>(`/api/runs?limit=${limit}`);
 export const getRun = (id: string) => f<Run>(`/api/runs/${id}`);
 export const cancelRun = (id: string) => post<{ cancelled: boolean }>(`/api/runs/${id}/cancel`);
+
+export const subscribeRunEvents = (
+  id: string,
+  onRun: (run: Run) => void,
+  onError?: () => void
+): (() => void) => {
+  if (typeof EventSource === "undefined") {
+    onError?.();
+    return () => {};
+  }
+  const es = new EventSource(`${API}/api/runs/${id}/events`, { withCredentials: true });
+  es.addEventListener("run", (ev: MessageEvent) => {
+    try {
+      onRun(JSON.parse(ev.data) as Run);
+    } catch {
+      // ignore malformed event payload
+    }
+  });
+  es.onerror = () => {
+    es.close();
+    onError?.();
+  };
+  return () => es.close();
+};
 
 export const approve = (
   id: string,
