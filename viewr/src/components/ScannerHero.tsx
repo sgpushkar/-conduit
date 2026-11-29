@@ -20,7 +20,13 @@ import RepoExplorerModal from "./RepoExplorerModal";
 
 interface ScannerHeroProps {
   user: Me | null | undefined;
-  onLaunch: (repoUrl: string, branch: string, autoPr: boolean, patToken?: string) => Promise<void>;
+  onLaunch: (
+    repoUrl: string,
+    branch: string,
+    autoPr: boolean,
+    patToken?: string,
+    generateRegressionTest?: boolean
+  ) => Promise<void>;
   busy: boolean;
   onOpenAuth: () => void;
 }
@@ -37,6 +43,7 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
   const [branch, setBranch] = useState("main");
   const [branchesList, setBranchesList] = useState<string[]>(["main"]);
   const [autoPr, setAutoPr] = useState(false);
+  const [generateRegressionTest, setGenerateRegressionTest] = useState(false);
   const [fetchingBranches, setFetchingBranches] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customPat, setCustomPat] = useState("");
@@ -69,7 +76,7 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
     e.preventDefault();
     if (!repoUrl.trim() || busy) return;
     const canAutoPr = autoPr && Boolean(user?.has_token || customPat.trim());
-    onLaunch(repoUrl.trim(), branch, canAutoPr, customPat.trim() || undefined);
+    onLaunch(repoUrl.trim(), branch, canAutoPr, customPat.trim() || undefined, generateRegressionTest);
   };
 
   const selectPreset = (p: typeof PRESETS[number]) => {
@@ -268,6 +275,20 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
                   <div className="checkbox-text">
                     <b>Autonomous Pull Request</b>
                     <small>Push a verified <code>conduit/*</code> branch and open a PR immediately once review and tests pass.</small>
+                  </div>
+                </label>
+
+                <label className="checkbox-card" htmlFor="check-regression-test">
+                  <input
+                    id="check-regression-test"
+                    type="checkbox"
+                    checked={generateRegressionTest}
+                    onChange={(e) => setGenerateRegressionTest(e.target.checked)}
+                    disabled={busy}
+                  />
+                  <div className="checkbox-text">
+                    <b>Generate Regression Test</b>
+                    <small>Instruct the Coder agent to include a targeted unit test covering the remediated vulnerability.</small>
                   </div>
                 </label>
 
