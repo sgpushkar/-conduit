@@ -1,8 +1,10 @@
-import { Bug, Code2, ShieldAlert, Terminal, CheckCircle2, Loader2, Clock } from "lucide-react";
-import { Run, State, TERMINAL } from "../lib/api";
+import { Bug, Code2, ShieldAlert, Terminal, CheckCircle2, Loader2, Clock, Square } from "lucide-react";
+import { Run, State, TERMINAL, cancelRun } from "../lib/api";
 
 interface PipelineBoardProps {
   run: Run;
+  liveMode?: "sse" | "poll" | "idle";
+  onRunUpdate?: (run: Run) => void;
 }
 
 interface AgentCardConfig {
@@ -54,7 +56,19 @@ const AGENTS: AgentCardConfig[] = [
   },
 ];
 
-export default function PipelineBoard({ run }: PipelineBoardProps) {
+export default function PipelineBoard({ run, liveMode = "idle", onRunUpdate }: PipelineBoardProps) {
+  const isActive = !TERMINAL.includes(run.state) && run.state !== "awaiting_approval";
+
+  const handleCancel = async () => {
+    try {
+      await cancelRun(run.id);
+      if (onRunUpdate) {
+        onRunUpdate({ ...run, state: "cancelled" });
+      }
+    } catch {
+      // ignore if already finished
+    }
+  };
   const getStatus = (stateKey: State) => {
     const isCurrent = run.state === stateKey;
     const isCompleted = run.history.some((h) => h.state === stateKey);
@@ -84,9 +98,27 @@ export default function PipelineBoard({ run }: PipelineBoardProps) {
             </span>
           )}
         </div>
-        <span style={{ fontSize: "12px", color: "var(--fg-muted)" }}>
-          Attempt <span style={{ color: "var(--fg-main)", fontWeight: 600 }}>{run.attempts || 1}</span> of 2
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {liveMode !== "idle" && isActive && (
+            <span style={{ fontFamily: "var(--font-mono)", fontSize: "10px", color: "var(--emerald)", border: "1px solid var(--emerald-border)", background: "var(--emerald-soft)", padding: "1px 6px", borderRadius: 4 }}>
+              {liveMode === "sse" ? "LIVE SSE" : "POLLING"}
+            </span>
+          )}
+          <span style={{ fontSize: "12px", color: "var(--fg-muted)" }}>
+            Attempt <span style={{ color: "var(--fg-main)", fontWeight: 600 }}>{run.attempts || 1}</span> of 2
+          </span>
+          {isActive && (
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="btn-secondary"
+              style={{ padding: "3px 8px", fontSize: "11px", gap: 4, color: "var(--crimson)" }}
+            >
+              <Square size={10} />
+              <span>Cancel</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="pipeline-track">
