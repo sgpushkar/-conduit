@@ -38,6 +38,16 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
   const [approving, setApproving] = useState(false);
   const [actionError, setActionError] = useState("");
   const [showPrOptions, setShowPrOptions] = useState(false);
+  const [selectedAttempt, setSelectedAttempt] = useState<number | null>(null);
+
+  const attemptsList = run.patch_history ?? [];
+  const activeAttemptRecord =
+    attemptsList.length > 0
+      ? attemptsList.find((a) => a.attempt === selectedAttempt) ?? attemptsList[attemptsList.length - 1]
+      : null;
+  const displayedDiff = activeAttemptRecord?.diff || run.patch?.diff || "";
+  const displayedExplanation = activeAttemptRecord?.explanation || run.patch?.explanation || "";
+  const displayedFiles = activeAttemptRecord?.files?.length ? activeAttemptRecord.files : run.files;
 
   const isAwaitingApproval = run.state === "awaiting_approval";
   const isTerminal = ["completed", "failed", "rejected", "cancelled"].includes(run.state);
@@ -415,19 +425,46 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
       {/* TAB 2: DIFF VIEWER */}
       {activeTab === "diff" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {run.patch?.explanation && (
-            <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-subtle)", borderRadius: 10, padding: "12px 16px", fontSize: "13px", color: "var(--fg-main)" }}>
-              <span style={{ color: "var(--accent)", fontWeight: 600, display: "block", marginBottom: 2 }}>Coder Rationale:</span>
-              <span style={{ color: "var(--fg-muted)" }}>{run.patch.explanation}</span>
+          {attemptsList.length > 1 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <span style={{ fontSize: "12px", color: "var(--fg-dim)" }}>Attempt history:</span>
+              {attemptsList.map((att) => {
+                const isSelected = activeAttemptRecord?.attempt === att.attempt;
+                return (
+                  <button
+                    key={att.attempt}
+                    type="button"
+                    onClick={() => setSelectedAttempt(att.attempt)}
+                    className={`preset-chip ${isSelected ? "active" : ""}`}
+                    style={{
+                      borderColor: isSelected ? "var(--accent)" : "var(--border-subtle)",
+                      color: isSelected ? "var(--fg-main)" : "var(--fg-muted)",
+                    }}
+                  >
+                    Attempt #{att.attempt} ({att.review_verdict || "pending"})
+                  </button>
+                );
+              })}
             </div>
           )}
 
-          {run.patch?.diff ? (
+          {displayedExplanation && (
+            <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-subtle)", borderRadius: 10, padding: "12px 16px", fontSize: "13px", color: "var(--fg-main)" }}>
+              <span style={{ color: "var(--accent)", fontWeight: 600, display: "block", marginBottom: 2 }}>Coder Rationale:</span>
+              <span style={{ color: "var(--fg-muted)" }}>{displayedExplanation}</span>
+            </div>
+          )}
+
+          {displayedDiff ? (
             <div className="diff-container">
               <div className="diff-header">
-                <span>{run.files.join(", ")}</span>
+                <span>{displayedFiles.join(", ")}</span>
                 <button
-                  onClick={handleCopyDiff}
+                  onClick={() => {
+                    navigator.clipboard.writeText(displayedDiff);
+                    setCopiedDiff(true);
+                    setTimeout(() => setCopiedDiff(false), 2000);
+                  }}
                   style={{ color: "var(--fg-muted)", display: "inline-flex", alignItems: "center", gap: 4, fontSize: "12px" }}
                 >
                   <Copy size={12} />
@@ -435,7 +472,7 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
                 </button>
               </div>
               <div className="diff-code">
-                {run.patch.diff.split("\n").map((line, idx) => {
+                {displayedDiff.split("\n").map((line, idx) => {
                   const isAdd = line.startsWith("+") && !line.startsWith("+++");
                   const isDel = line.startsWith("-") && !line.startsWith("---");
                   const isHunk = line.startsWith("@@");
@@ -543,8 +580,18 @@ export default function RemediationWorkspace({ run, onRunUpdate, onReset, onOpen
                       textTransform: "uppercase",
                       padding: "1px 6px",
                       borderRadius: 4,
-                      background: chk.status === "passed" ? "var(--emerald-soft)" : "var(--crimson-soft)",
-                      color: chk.status === "passed" ? "var(--emerald)" : "var(--crimson)",
+                      background:
+                        chk.status === "passed"
+                          ? "var(--emerald-soft)"
+                          : chk.status === "skipped"
+                            ? "rgba(245, 158, 11, 0.14)"
+                            : "var(--crimson-soft)",
+                      color:
+                        chk.status === "passed"
+                          ? "var(--emerald)"
+                          : chk.status === "skipped"
+                            ? "var(--amber)"
+                            : "var(--crimson)",
                     }}
                   >
                     {chk.status}
