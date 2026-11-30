@@ -5,6 +5,7 @@ import ScannerHero from "./components/ScannerHero";
 import PipelineBoard from "./components/PipelineBoard";
 import RemediationWorkspace from "./components/RemediationWorkspace";
 import ArchitecturePrinciples from "./components/ArchitecturePrinciples";
+import RunHistoryPanel from "./components/RunHistoryPanel";
 import {
   Me,
   Run,
@@ -14,6 +15,8 @@ import {
   authConfig,
   createRun,
   getRun,
+  listRuns,
+  subscribeRunEvents,
   TERMINAL,
   API,
 } from "./lib/api";
@@ -23,20 +26,37 @@ export default function App() {
   const [config, setConfig] = useState({ github_configured: false, pat_supported: true });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [activeRun, setActiveRun] = useState<Run | null>(null);
+  const [recentRuns, setRecentRuns] = useState<Run[]>([]);
+  const [liveMode, setLiveMode] = useState<"sse" | "poll" | "idle">("idle");
   const [busy, setBusy] = useState(false);
   const [globalError, setGlobalError] = useState("");
 
   const pollTimer = useRef<number>();
 
+  const refreshHistory = async () => {
+    try {
+      const rows = await listRuns(15);
+      setRecentRuns(rows);
+    } catch {
+      // ignore if not signed in yet
+    }
+  };
+
+  const upsertRecentRun = (run: Run) => {
+    setRecentRuns((prev) => [run, ...prev.filter((r) => r.id !== run.id)].slice(0, 15));
+  };
+
   const initUser = async () => {
     try {
       const u = await me();
       setUser(u);
+      await refreshHistory();
     } catch {
       // Auto-initialize guest analyst session for instant public repo scanning
       try {
         const guest = await guestLogin();
         setUser(guest);
+        await refreshHistory();
       } catch (err) {
         setUser(null);
         setGlobalError(`Unable to reach CONDUIT backend at ${API}. Ensure orchestr server is running.`);
@@ -66,25 +86,53 @@ export default function App() {
     }
   }, []);
 
-  // Poll active run telemetry
+  // Stream live run telemetry via SSE with polling fallback
   useEffect(() => {
     if (!activeRun || TERMINAL.includes(activeRun.state) || activeRun.state === "awaiting_approval") {
+      setLiveMode("idle");
       return;
     }
 
-    pollTimer.current = window.setInterval(async () => {
-      try {
-        const latest = await getRun(activeRun.id);
-        setActiveRun(latest);
-      } catch {
-        window.clearInterval(pollTimer.current);
-      }
-    }, 1200);
+    let closed = false;
+    const startPolling = () => {
+      if (closed) return;
+      setLiveMode("poll");
+      window.clearInterval(pollTimer.current);
+      pollTimer.current = window.setInterval(async () => {
+        try {
+          const latest = await getRun(activeRun.id);
+          setActiveRun(latest);
+          upsertRecentRun(latest);
+        } catch {
+          window.clearInterval(pollTimer.current);
+        }
+      }, 1500);
+    };
 
-    return () => window.clearInterval(pollTimer.current);
+    setLiveMode("sse");
+    const unsub = subscribeRunEvents(
+      activeRun.id,
+      (latest) => {
+        setActiveRun(latest);
+        upsertRecentRun(latest);
+      },
+      startPolling
+    );
+
+    return () => {
+      closed = true;
+      unsub();
+      window.clearInterval(pollTimer.current);
+    };
   }, [activeRun?.id, activeRun?.state]);
 
-  const handleLaunch = async (repoUrl: string, branch: string, autoPr: boolean, patToken?: string) => {
+  const handleLaunch = async (
+    repoUrl: string,
+    branch: string,
+    autoPr: boolean,
+    patToken?: string,
+    generateRegressionTest = false
+  ) => {
     setBusy(true);
     setGlobalError("");
     try {
@@ -93,8 +141,9 @@ export default function App() {
         const u = await tokenLogin(patToken);
         setUser(u);
       }
-      const newRun = await createRun(repoUrl, branch || null, autoPr);
+      const newRun = await createRun(repoUrl, branch || null, autoPr, generateRegressionTest);
       setActiveRun(newRun);
+      upsertRecentRun(newRun);
     } catch (err) {
       setGlobalError(err instanceof Error ? err.message : "Failed to launch remediation pipeline");
     } finally {
@@ -124,12 +173,28 @@ export default function App() {
           onOpenAuth={() => setIsAuthModalOpen(true)}
         />
 
+        <RunHistoryPanel
+          runs={recentRuns}
+          activeRunId={activeRun?.id}
+          onSelectRun={(r) => setActiveRun(r)}
+        />
+
         {activeRun && (
           <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
-            <PipelineBoard run={activeRun} />
+            <PipelineBoard
+              run={activeRun}
+              liveMode={liveMode}
+              onRunUpdate={(updated) => {
+                setActiveRun(updated);
+                upsertRecentRun(updated);
+              }}
+            />
             <RemediationWorkspace
               run={activeRun}
-              onRunUpdate={setActiveRun}
+              onRunUpdate={(updated) => {
+                setActiveRun(updated);
+                upsertRecentRun(updated);
+              }}
               onReset={() => setActiveRun(null)}
               onOpenAuth={() => setIsAuthModalOpen(true)}
             />
