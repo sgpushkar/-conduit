@@ -25,16 +25,16 @@ export default function Navbar({ user, onOpenAuth, onUserUpdate }: NavbarProps) 
     <nav className="navbar" id="top-nav">
       <div className="nav-brand">
         <div className="brand-icon">
-          <Shield size={16} />
+          <Shield size={14} />
         </div>
         <div className="brand-title">CONDUIT</div>
         <span className="brand-badge">v2.4</span>
       </div>
 
       <div className="nav-center">
-        <div className="status-pill" title="Gemini 3.5 Flash & Semgrep SAST configured">
+        <div className="status-pill" title="Gemini & Semgrep SAST ready">
           <span className="status-dot"></span>
-          <span>Pipeline Ready</span>
+          <span>Ready</span>
         </div>
       </div>
 
