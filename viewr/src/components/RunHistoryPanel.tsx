@@ -16,27 +16,24 @@ export default function RunHistoryPanel({ runs, activeRunId, onSelectRun }: RunH
     <section
       aria-label="Recent Runs"
       style={{
-        maxWidth: 980,
-        margin: "0 auto",
         width: "100%",
-        background: "rgba(255, 255, 255, 0.02)",
+        background: "var(--bg-card)",
         border: "1px solid var(--border-subtle)",
-        borderRadius: 14,
-        padding: "12px 16px",
+        borderRadius: 10,
+        padding: "10px 14px",
         display: "flex",
         flexDirection: "column",
-        gap: 10,
+        gap: 8,
       }}
     >
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "12px", color: "var(--fg-dim)" }}>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600, color: "var(--fg-muted)" }}>
-          <Clock size={13} />
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 500, color: "var(--fg-muted)" }}>
+          <Clock size={12} />
           Recent Remediation Runs ({runs.length})
         </span>
-        <span>Click a run to inspect findings, diffs, or PR status</span>
       </div>
 
-      <div style={{ display: "flex", gap: 8, overflowX: "auto", paddingBottom: 2 }}>
+      <div style={{ display: "flex", gap: 6, overflowX: "auto", paddingBottom: 2 }}>
         {runs.map((r) => {
           const isActive = r.id === activeRunId;
           return (
@@ -48,11 +45,11 @@ export default function RunHistoryPanel({ runs, activeRunId, onSelectRun }: RunH
                 flexShrink: 0,
                 display: "flex",
                 alignItems: "center",
-                gap: 8,
-                padding: "7px 12px",
-                borderRadius: 10,
-                border: `1px solid ${isActive ? "var(--accent)" : "var(--border-subtle)"}`,
-                background: isActive ? "rgba(255,255,255,0.06)" : "rgba(255,255,255,0.02)",
+                gap: 7,
+                padding: "5px 10px",
+                borderRadius: 7,
+                border: `1px solid ${isActive ? "var(--border-hover)" : "var(--border-subtle)"}`,
+                background: isActive ? "var(--bg-card-active)" : "transparent",
                 color: "var(--fg-main)",
                 fontSize: "12px",
                 cursor: "pointer",
