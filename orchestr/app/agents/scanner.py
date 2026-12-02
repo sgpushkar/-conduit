@@ -1,10 +1,25 @@
 import json
+import shutil
+import sys
 from pathlib import Path
 from app import config
 from app.models.schemas import Finding, ScanResult
 from app.services.proc import run_cmd
 
 SEV = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
+
+
+def _resolve_semgrep() -> str | None:
+    """Locate semgrep on PATH or next to the active Python interpreter (.venv/Scripts)."""
+    found = shutil.which("semgrep")
+    if found:
+        return found
+    exe_dir = Path(sys.executable).resolve().parent
+    for name in ("semgrep.exe", "semgrep", "pysemgrep.exe", "pysemgrep"):
+        candidate = exe_dir / name
+        if candidate.is_file():
+            return str(candidate)
+    return None
 
 
 def parse_semgrep(raw: str) -> list[Finding]:
@@ -25,8 +40,11 @@ def parse_semgrep(raw: str) -> list[Finding]:
 
 
 async def scan(workdir: Path, run=None) -> ScanResult:
+    semgrep_bin = _resolve_semgrep()
+    if not semgrep_bin:
+        return ScanResult(status="unavailable", note="semgrep is not installed; no scan was performed")
     cfg = config.SEMGREP_CONFIG or "p/default"
-    cmd = ["semgrep", "--config", cfg, "--json", "--quiet"]
+    cmd = [semgrep_bin, "--config", cfg, "--json", "--quiet"]
     if cfg != "auto":
         cmd.append("--metrics=off")
     cmd.append(".")
