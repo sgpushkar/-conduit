@@ -52,11 +52,18 @@ class ScanResult(BaseModel):
     note: str = ""
 
 
+class FileChange(BaseModel):
+    file: str
+    before: str = ""
+    after: str = ""
+
+
 class Patch(BaseModel):
     status: Literal["ok", "unavailable", "failed"]
     diff: str = ""
     explanation: str = ""
     note: str = ""
+    changes: list[FileChange] = []
 
 
 class PatchAttempt(BaseModel):
@@ -64,6 +71,7 @@ class PatchAttempt(BaseModel):
     diff: str = ""
     explanation: str = ""
     files: list[str] = []
+    changes: list[FileChange] = []
     review_verdict: Optional[str] = None
     review_summary: str = ""
     tests_passed: Optional[bool] = None
@@ -95,6 +103,7 @@ class CheckResult(BaseModel):
 class TestReport(BaseModel):
     __test__ = False
     checks: list[CheckResult] = []
+    remaining_findings: list[Finding] = []
 
 
 class StageEvent(BaseModel):
@@ -137,6 +146,7 @@ class Run(BaseModel):
     demo: bool = False
     base_sha: str = ""
     attempts: int = 0
+    max_attempts: int = 6
     patch_history: list[PatchAttempt] = []
     files: list[str] = []
     local_path: Optional[str] = None
