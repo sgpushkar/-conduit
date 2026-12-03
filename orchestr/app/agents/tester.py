@@ -1,4 +1,7 @@
+import json
+import os
 import shutil
+import sys
 from collections import Counter
 from pathlib import Path
 from app import config
@@ -24,9 +27,12 @@ def detect(workdir: Path):
 
 
 def verify_rescan(before: list[Finding], after: list[Finding], modified_files: list[str] | None = None) -> tuple[bool, str]:
-    """Verify targeted findings in modified files were eliminated and no new high/critical issues appeared."""
+    """Verify targeted findings were eliminated, no new severe issues appeared, and the entire repo is clean."""
     if not before:
-        return True, f"Semgrep security rescan completed ({len(after)} total active finding(s))."
+        if after:
+            sample = ", ".join(f"{f.file}:{f.line} [{f.rule}]" for f in after[:5])
+            return False, f"Remaining repository vulnerabilities ({len(after)}): {sample}"
+        return True, "Semgrep security rescan completed (0 active findings)."
 
     norm = lambda p: p.replace("\\", "/").lstrip("./")
     mod_set = {norm(m) for m in (modified_files or [])}
@@ -60,8 +66,13 @@ def verify_rescan(before: list[Finding], after: list[Finding], modified_files: l
             parts.append("New high/critical findings introduced: " + ", ".join(new_severe[:5]))
         return False, "; ".join(parts)
 
-    resolved_count = max(0, sum(before_counts.values()) - sum(after_counts.get(k, 0) for k in before_counts))
-    return True, f"Semgrep security rescan passed ({resolved_count} targeted finding(s) resolved, {len(after)} total remaining)."
+    # Whole-repository check: ensure no unresolved vulnerabilities remain anywhere in the repo
+    if after:
+        other = [f"{f.file}:{f.line} [{f.rule}]" for f in after[:6]]
+        return False, f"Remaining repository vulnerabilities ({len(after)}): " + ", ".join(other)
+
+    resolved_count = sum(before_counts.values())
+    return True, f"Semgrep security rescan passed ({resolved_count} targeted finding(s) resolved, 0 total remaining)."
 
 
 async def _prepare_docker_deps(workdir: Path, name: str, image: str) -> str | None:
@@ -86,97 +97,64 @@ async def _prepare_docker_deps(workdir: Path, name: str, image: str) -> str | No
     return None
 
 
-async def run_tests(workdir: Path, patch_diff: str, baseline_findings: list[Finding] | None = None) -> TestReport:
-    checks: list[CheckResult] = []
-
-    # 1. Patch Integrity Check
-    if patch_diff:
-        (workdir / ".conduit.patch").write_text(patch_diff)
-        code, out = await run_cmd(["git", "apply", "--recount", "--ignore-whitespace", ".conduit.patch"], cwd=workdir)
-        (workdir / ".conduit.patch").unlink(missing_ok=True)
-        if code != 0:
-            return TestReport(checks=[CheckResult(name="patch integrity", command="git apply", status="failed", exit_code=code, output=out)])
-        checks.append(CheckResult(name="patch integrity", command="git apply", status="passed", exit_code=0, output="Remediation patch applies cleanly to repository."))
-    else:
-        checks.append(CheckResult(name="patch integrity", command="git status", status="passed", exit_code=0, output="Repository tree validated."))
-
-    # 2. Syntax Validation on Modified Files
-    c_diff, out_diff = await run_cmd(["git", "diff", "--name-only"], cwd=workdir)
-    modified = [l.strip() for l in out_diff.strip().splitlines() if l.strip()] if c_diff == 0 else []
-
-    js_files = [f for f in modified if f.endswith((".js", ".cjs", ".mjs"))]
-    py_files = [f for f in modified if f.endswith(".py")]
-
-    if js_files and shutil.which("node"):
-        js_errors = []
-        for jf in js_files:
-            fp = workdir / jf
-            if fp.exists():
-                c, out = await run_cmd(["node", "--check", str(fp)], cwd=workdir)
-                if c != 0:
-                    js_errors.append(f"{jf}: {out}")
-        if js_errors:
-            checks.append(CheckResult(name="syntax validation (node)", command="node --check", status="failed", exit_code=1, output="\n".join(js_errors)))
-        else:
-            checks.append(CheckResult(name="syntax validation (node)", command="node --check", status="passed", exit_code=0, output=f"JavaScript syntax verified for {len(js_files)} file(s)."))
-
-    if py_files and shutil.which("python"):
-        py_errors = []
-        for pf in py_files:
-            fp = workdir / pf
-            if fp.exists():
-                c, out = await run_cmd(["python", "-m", "py_compile", str(fp)], cwd=workdir)
-                if c != 0:
-                    py_errors.append(f"{pf}: {out}")
-        if py_errors:
-            checks.append(CheckResult(name="syntax validation (python)", command="python -m py_compile", status="failed", exit_code=1, output="\n".join(py_errors)))
-        else:
-            checks.append(CheckResult(name="syntax validation (python)", command="python -m py_compile", status="passed", exit_code=0, output=f"Python syntax verified for {len(py_files)} file(s)."))
-
-    # 3. Security Rescan Verification (Semgrep)
-    from app.agents import scanner
-    rescan = await scanner.scan(workdir)
-    if rescan.status == "ok":
-        ok_rescan, rescan_msg = verify_rescan(baseline_findings or [], rescan.findings, modified)
-        checks.append(
-            CheckResult(
-                name="security rescan",
-                command="semgrep scan",
-                status="passed" if ok_rescan else "failed",
-                exit_code=0 if ok_rescan else 1,
-                output=rescan_msg,
-            )
+async def _run_host_tests(workdir: Path, name: str) -> CheckResult:
+    """Execute the repository's real test suite locally in workdir when Docker is unavailable in dev mode."""
+    if name == "pytest":
+        cmd_list = [sys.executable, "-m", "pytest", "-q"]
+        env = {"PYTHONPATH": str(workdir)}
+        code, out = await run_cmd(cmd_list, cwd=workdir, env=env, timeout=config.STEP_TIMEOUT)
+        return CheckResult(
+            name="pytest (local)",
+            command="python -m pytest -q",
+            status="passed" if code == 0 else "failed",
+            exit_code=code,
+            output=out or "pytest completed.",
         )
-    elif rescan.status == "failed":
-        checks.append(CheckResult(name="security rescan", command="semgrep scan", status="failed", exit_code=1, output=rescan.note))
 
-    # 4. Isolated Docker Unit Tests (if detected)
-    d = detect(workdir)
-    if d and config.ALLOW_DOCKER_TESTS and shutil.which("docker"):
-        name, image, cmd = d
-        deps_vol = await _prepare_docker_deps(workdir, name, image)
-        vol_args = ["-v", f"{workdir.as_posix()}:/work"]
-        env_args: list[str] = []
-        if deps_vol:
-            if name == "pytest":
-                vol_args += ["-v", f"{deps_vol}:/deps:ro"]
-                env_args += ["-e", "PYTHONPATH=/deps"]
-            elif name == "npm test":
-                vol_args += ["-v", f"{deps_vol}/node_modules:/work/node_modules:ro"]
-        args = ["docker", "run", *SANDBOX, *vol_args, *env_args, "-w", "/work", image, "sh", "-c", cmd]
-        code, out = await run_cmd(args, timeout=config.STEP_TIMEOUT)
-        if deps_vol:
-            await run_cmd(["docker", "volume", "rm", "-f", deps_vol])
-        if code == 0:
-            checks.append(CheckResult(name=name, command=cmd, status="passed", exit_code=code, output=out))
-        elif code == 127 or "not found" in out.lower():
-            checks.append(CheckResult(name=name, command=cmd, status="skipped", exit_code=code, output=f"Test runner or dependencies not pre-installed in clean clone ({out.strip()[:200]}); isolated test execution skipped."))
-        elif any(x in out.lower() for x in ("failed to connect to the docker", "cannot connect to the docker", "dockerdesktoplinuxengine", "is the docker daemon running")):
-            checks.append(CheckResult(name=name, command=cmd, status="skipped", exit_code=code, output="Docker daemon unavailable on host; container test execution skipped."))
-        else:
-            checks.append(CheckResult(name=name, command=cmd, status="failed", exit_code=code, output=out))
-    elif d:
-        checks.append(CheckResult(name="isolated tests", status="skipped", output="Docker isolation unavailable or disabled; unit tests skipped."))
+    if name == "npm test":
+        npm_bin = shutil.which("npm") or shutil.which("npm.cmd")
+        if not npm_bin:
+            return CheckResult(name="npm test", command="npm test", status="skipped", output="npm not installed on host.")
+        # Ensure node_modules never gets committed into remediation branch
+        exclude = workdir / ".git" / "info" / "exclude"
+        if exclude.parent.exists():
+            cur = exclude.read_text(encoding="utf-8", errors="replace") if exclude.exists() else ""
+            if "node_modules/" not in cur:
+                exclude.write_text(cur.rstrip() + "\nnode_modules/\n**/node_modules/\n", encoding="utf-8")
 
-    return TestReport(checks=checks)
+        # Install dependencies in root and any direct subpackages (e.g. server/, client/)
+        pkg_dirs = [workdir]
+        for child in workdir.iterdir():
+            if child.is_dir() and child.name not in ("node_modules", ".git") and (child / "package.json").is_file():
+                pkg_dirs.append(child)
+
+        for pdir in pkg_dirs:
+            if not (pdir / "node_modules").exists() and (pdir / "package.json").exists():
+                try:
+                    pkg = json.loads((pdir / "package.json").read_text(encoding="utf-8", errors="replace"))
+                    if pkg.get("dependencies") or pkg.get("devDependencies"):
+                        ic, iout = await run_cmd([npm_bin, "install", "--no-audit", "--no-fund", "--silent"], cwd=pdir, timeout=config.STEP_TIMEOUT)
+                        if ic != 0:
+                            return CheckResult(name="npm install", command=f"npm install ({pdir.name})", status="failed", exit_code=ic, output=iout)
+                except Exception:
+                    pass
+        code, out = await run_cmd([npm_bin, "test", "--silent"], cwd=workdir, timeout=config.STEP_TIMEOUT)
+        return CheckResult(
+            name="npm test (local)",
+            command="npm test --silent",
+            status="passed" if code == 0 else "failed",
+            exit_code=code,
+            output=out or "npm test completed.",
+        )
+
+    if name == "go test" and shutil.which("go"):
+        code, out = await run_cmd(["go", "test", "./..."], cwd=workdir, timeout=config.STEP_TIMEOUT)
+        return CheckResult(name="go test (local)", command="go test ./...", status="passed" if code == 0 else "failed", exit_code=code, output=out)
+
+    if name == "cargo test" and shutil.which("cargo"):
+        code, out = await run_cmd(["cargo", "test", "--quiet"], cwd=workdir, timeout=config.STEP_TIMEOUT)
+        return CheckResult(name="cargo test (local)", command="cargo test --quiet", status="passed" if code == 0 else "failed", exit_code=code, output=out)
+
+    return CheckResult(name="isolated tests", status="skipped", output=f"Docker unavailable and no local runner found for {name}.")
+
 
