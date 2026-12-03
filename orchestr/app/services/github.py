@@ -35,4 +35,11 @@ class GitHub:
                 return None
             raise
     async def create_pr(self, o, r, head, base, title, body):
-        return await self._req("POST", f"/repos/{o}/{r}/pulls", json={"head": head, "base": base, "title": title, "body": body})
+        try:
+            return await self._req("POST", f"/repos/{o}/{r}/pulls", json={"head": head, "base": base, "title": title, "body": body})
+        except GitHubError as e:
+            if e.status == 422:
+                existing = await self._req("GET", f"/repos/{o}/{r}/pulls", params={"head": f"{o}:{head}", "state": "open"})
+                if isinstance(existing, list) and existing:
+                    return existing[0]
+            raise
