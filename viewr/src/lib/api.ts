@@ -30,11 +30,18 @@ export interface Check {
   output: string;
 }
 
+export interface FileChange {
+  file: string;
+  before: string;
+  after: string;
+}
+
 export interface PatchAttempt {
   attempt: number;
   diff: string;
   explanation: string;
   files: string[];
+  changes?: FileChange[];
   review_verdict?: string | null;
   review_summary?: string;
   tests_passed?: boolean | null;
@@ -45,6 +52,7 @@ export interface Run {
   repo_url: string;
   base_sha: string;
   attempts: number;
+  max_attempts?: number;
   patch_history?: PatchAttempt[];
   files: string[];
   local_path?: string | null;
@@ -60,9 +68,9 @@ export interface Run {
   created_at?: string;
   history: { state: State; at: string; note: string }[];
   scan: { status: string; note: string; findings: Finding[] } | null;
-  patch: { status: string; diff: string; explanation: string; note: string } | null;
+  patch: { status: string; diff: string; explanation: string; note: string; changes?: FileChange[] } | null;
   review: { status: string; verdict: string | null; approved: boolean | null; issues: string[]; summary: string } | null;
-  tests: { checks: Check[] } | null;
+  tests: { checks: Check[]; remaining_findings?: Finding[] } | null;
 }
 
 export const TERMINAL: State[] = ["completed", "failed", "rejected", "cancelled"];
@@ -140,7 +148,7 @@ const post = <T,>(path: string, body?: unknown) =>
   f<T>(path, { method: "POST", body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const authConfig = () =>
-  f<{ github_configured: boolean; pat_supported: boolean; direct_scan: boolean; demo_available: boolean }>("/api/auth-config");
+  f<{ github_configured: boolean; pat_supported: boolean; direct_scan: boolean; demo_available: boolean; server_token_configured?: boolean }>("/api/auth-config");
 
 export const me = async () => {
   const m = await f<Me>("/api/me");
