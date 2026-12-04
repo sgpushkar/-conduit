@@ -134,5 +134,6 @@ async def auth_config():
         "github_configured": config.GITHUB_CONFIGURED,
         "pat_supported": True,
         "direct_scan": True,
-        "demo_available": not config.GITHUB_CONFIGURED
+        "demo_available": not config.GITHUB_CONFIGURED,
+        "server_token_configured": bool(config.GITHUB_TOKEN),
     }
