@@ -42,10 +42,11 @@ async def create_run(req: RunCreate, s: Session = Depends(csrf)):
     if config.MAX_ACTIVE_RUNS_PER_USER > 0 and await orch.count_active(s.user_id) >= config.MAX_ACTIVE_RUNS_PER_USER:
         raise HTTPException(429, f"Concurrent run limit ({config.MAX_ACTIVE_RUNS_PER_USER}) reached for your session.")
 
-    if s.token:
+    effective_token = s.token or config.GITHUB_TOKEN
+    if effective_token:
         o, r = req.repo_url.rstrip("/").split("/")[-2:]
         try:
-            info = await GitHub(s.token).repo(o, r)
+            info = await GitHub(effective_token).repo(o, r)
             if req.auto_pr and not info.get("permissions", {}).get("push"):
                 req.auto_pr = False
         except GitHubError:
@@ -58,8 +59,8 @@ async def create_run(req: RunCreate, s: Session = Depends(csrf)):
             await GitHub("").repo(o, r)
         except GitHubError:
             pass  # git clone will validate the repository
-    run = orch.create(req, s.user_id, s.demo, s.token)
-    await orch.start(run, s.token)
+    run = orch.create(req, s.user_id, s.demo, effective_token)
+    await orch.start(run, effective_token)
     return run
 
 
@@ -109,7 +110,7 @@ async def approve(run_id: str, body: Approval, s: Session = Depends(csrf)):
     r = await _get(run_id, s)
     if not body.confirm:
         raise HTTPException(422, "Explicit confirmation required")
-    token = (body.token or "").strip() or s.token
+    token = (body.token or "").strip() or s.token or config.GITHUB_TOKEN
     try:
         return await orch.publish(r, token, body.branch, body.message, action=body.action)
     except PolicyError as e:
