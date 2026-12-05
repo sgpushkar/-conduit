@@ -23,7 +23,7 @@ import {
 
 export default function App() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
-  const [config, setConfig] = useState({ github_configured: false, pat_supported: true });
+  const [config, setConfig] = useState({ github_configured: false, pat_supported: true, server_token_configured: false });
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [activeRun, setActiveRun] = useState<Run | null>(null);
   const [recentRuns, setRecentRuns] = useState<Run[]>([]);
@@ -67,7 +67,11 @@ export default function App() {
   useEffect(() => {
     initUser();
     authConfig()
-      .then((cfg) => setConfig({ github_configured: cfg.github_configured, pat_supported: cfg.pat_supported }))
+      .then((cfg) => setConfig({
+        github_configured: cfg.github_configured,
+        pat_supported: cfg.pat_supported,
+        server_token_configured: Boolean(cfg.server_token_configured),
+      }))
       .catch(() => {});
 
     // Check for auth callback error query param
@@ -171,6 +175,7 @@ export default function App() {
           onLaunch={handleLaunch}
           busy={busy}
           onOpenAuth={() => setIsAuthModalOpen(true)}
+          serverTokenConfigured={config.server_token_configured}
         />
 
         <RunHistoryPanel
