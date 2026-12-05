@@ -293,3 +293,87 @@ async def test_coder_persists_changes_and_tester_verifies_in_place(tmp_path, mon
     assert all(c.status == "passed" for c in report.checks)
 
 
+async def test_multi_iteration_tester_redirects_to_coder_until_repo_clean_and_raises_pr(tmp_path, monkeypatch):
+    from app.models.schemas import TestReport
+    from app.services.orchestrator import Pipeline
+    from app.services.proc import run_cmd
+
+    monkeypatch.setattr(config, "MAX_ATTEMPTS", 4)
+    finding_a = Finding(id="F1", rule="eval-a", severity="high", file="a.py", line=1, message="eval a")
+    finding_b = Finding(id="F2", rule="eval-b", severity="high", file="b.py", line=1, message="eval b")
+
+    class MultiPipe(Pipeline):
+        def __init__(self):
+            self.patch_calls = []
+
+        async def clone(self, run, dest, token=""):
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "a.py").write_text("eval(x)\n", encoding="utf-8")
+            (dest / "b.py").write_text("eval(y)\n", encoding="utf-8")
+            for cmd in (
+                ["git", "init", "-q"],
+                ["git", "add", "."],
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"],
+            ):
+                await run_cmd(cmd, cwd=dest)
+
+        async def scan(self, workdir):
+            return ScanResult(status="ok", findings=[finding_a, finding_b])
+
+        async def patch(self, workdir, scan_res, feedback=None, generate_regression_test=False):
+            self.patch_calls.append(([f.file for f in scan_res.findings], feedback))
+            if len(self.patch_calls) == 1:
+                (workdir / "a.py").write_text("safe(x)\n", encoding="utf-8")
+            else:
+                (workdir / "b.py").write_text("safe(y)\n", encoding="utf-8")
+            _, d = await run_cmd(["git", "diff"], cwd=workdir)
+            return Patch(status="ok", diff=d, explanation="Fixed batch")
+
+        async def review(self, scan_res, patch_res, workdir=None):
+            return APPROVE
+
+        async def test(self, workdir, patch_diff, baseline_findings=None):
+            if "safe(y)" not in (workdir / "b.py").read_text(encoding="utf-8"):
+                return TestReport(
+                    checks=[CheckResult(name="security rescan", status="failed", exit_code=1, output="b.py still vulnerable")],
+                    remaining_findings=[finding_b],
+                )
+            return TestReport(
+                checks=[CheckResult(name="security rescan", status="passed", exit_code=0, output="0 remaining")],
+                remaining_findings=[],
+            )
+
+        async def commit_push(self, work, branch, msg, token, url):
+            self.pushed_branch = branch
+
+    class GHMock:
+        def __init__(self, t): pass
+        async def repo(self, o, r): return {"default_branch": "main", "permissions": {"push": True}}
+        async def branch_sha(self, o, r, b):
+            return sha
+        async def branch_protection(self, o, r, b): return None
+        async def create_pr(self, o, r, head, base, title, body):
+            return {"html_url": "https://github.com/a/b/pull/42"}
+
+    pipe = MultiPipe()
+    o = Orchestrator(pipe, GHMock)
+    r = o.create(RunCreate(repo_url="https://github.com/a/b", auto_pr=True), "u1", token="tok")
+    sha = None
+
+    orig_head_sha = pipe.head_sha
+    async def capture_sha(w):
+        nonlocal sha
+        sha = await orig_head_sha(w)
+        return sha
+    pipe.head_sha = capture_sha
+
+    await o._execute(r)
+    assert r.attempts == 2
+    assert r.verified is True
+    assert r.state == RunState.completed
+    assert r.pr_url == "https://github.com/a/b/pull/42"
+    assert len(pipe.patch_calls) == 2
+    assert pipe.patch_calls[1][0] == ["b.py"]
+    assert "a.py" in r.files and "b.py" in r.files
+
+
