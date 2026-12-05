@@ -50,6 +50,13 @@ function makeRun(overrides: Partial<Run> = {}): Run {
       diff: "--- a/server/app.js\n+++ b/server/app.js\n@@ -42,1 +42,1 @@\n-eval(req.body.code)\n+JSON.parse(req.body.code)\n",
       explanation: "Replaced eval with JSON.parse",
       note: "",
+      changes: [
+        {
+          file: "server/app.js",
+          before: "eval(req.body.code)",
+          after: "JSON.parse(req.body.code)",
+        },
+      ],
     },
     patch_history: [
       {
@@ -107,8 +114,10 @@ describe("CONDUIT viewr components", () => {
       />
     );
 
-    fireEvent.click(screen.getByText("Unified Diff"));
+    fireEvent.click(screen.getByText("Before / After"));
     expect(screen.getByText(/Replaced eval with JSON\.parse/)).toBeInTheDocument();
+    expect(screen.getByText("Before (Original)")).toBeInTheDocument();
+    expect(screen.getByText("After (Coder Edit)")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText(/Attempt #1/));
     expect(screen.getByText(/Initial draft/)).toBeInTheDocument();
