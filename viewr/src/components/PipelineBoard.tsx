@@ -105,7 +105,7 @@ export default function PipelineBoard({ run, liveMode = "idle", onRunUpdate }: P
             </span>
           )}
           <span style={{ fontSize: "12px", color: "var(--fg-muted)" }}>
-            Attempt <span style={{ color: "var(--fg-main)", fontWeight: 600 }}>{run.attempts || 1}</span> of 2
+            Iteration <span style={{ color: "var(--fg-main)", fontWeight: 600 }}>{run.attempts || 1}</span> of {run.max_attempts || 6}
           </span>
           {isActive && (
             <button
