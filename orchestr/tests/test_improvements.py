@@ -242,3 +242,54 @@ def test_sse_events_endpoint_streams_initial_run():
 
     payload = asyncio.run(read_first())
     assert r.id in payload
+
+
+async def test_coder_persists_changes_and_tester_verifies_in_place(tmp_path, monkeypatch):
+    from app.services.proc import run_cmd
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text("x = eval(input())\n", encoding="utf-8")
+    for cmd in (
+        ["git", "init", "-q"],
+        ["git", "add", "."],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init"],
+    ):
+        await run_cmd(cmd, cwd=repo)
+
+    async def fake_llm(sys_p, usr_p):
+        return (
+            "FILE: app.py\n"
+            "<<<<<<< SEARCH\n"
+            "x = eval(input())\n"
+            "=======\n"
+            "x = input()\n"
+            ">>>>>>> REPLACE\n"
+            "---EXPLANATION---\n"
+            "Removed eval."
+        )
+
+    monkeypatch.setattr(coder.llm, "complete", fake_llm)
+    scan = ScanResult(
+        status="ok",
+        findings=[Finding(id="F1", rule="eval", severity="high", file="app.py", line=1, message="eval")],
+    )
+    p = await coder.patch(repo, scan)
+    assert p.status == "ok"
+    assert (repo / "app.py").read_text(encoding="utf-8") == "x = input()\n"
+    assert len(p.changes) == 1
+    assert p.changes[0].before == "x = eval(input())\n"
+    assert p.changes[0].after == "x = input()\n"
+
+    monkeypatch.setattr(tester.config, "ALLOW_DOCKER_TESTS", False)
+    monkeypatch.setattr(tester.config, "ALLOW_HOST_TESTS", False)
+
+    async def fake_scan(w):
+        return ScanResult(status="ok", findings=[])
+
+    from app.agents import scanner as scanner_mod
+    monkeypatch.setattr(scanner_mod, "scan", fake_scan)
+    report = await tester.run_tests(repo, p.diff, scan.findings)
+    assert all(c.status == "passed" for c in report.checks)
+
+
