@@ -29,6 +29,7 @@ interface ScannerHeroProps {
   ) => Promise<void>;
   busy: boolean;
   onOpenAuth: () => void;
+  serverTokenConfigured?: boolean;
 }
 
 const PRESETS = [
@@ -38,12 +39,19 @@ const PRESETS = [
   { label: "Gin Framework", url: "https://github.com/gin-gonic/gin", branch: "master" },
 ];
 
-export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: ScannerHeroProps) {
+export default function ScannerHero({ user, onLaunch, busy, onOpenAuth, serverTokenConfigured = false }: ScannerHeroProps) {
   const [repoUrl, setRepoUrl] = useState("https://github.com/sgpushkar/Vulnerability-repo_test");
   const [branch, setBranch] = useState("main");
   const [branchesList, setBranchesList] = useState<string[]>(["main"]);
-  const [autoPr, setAutoPr] = useState(false);
+  const hasPushCreds = Boolean(user?.has_token || serverTokenConfigured);
+  const [autoPr, setAutoPr] = useState(hasPushCreds);
   const [generateRegressionTest, setGenerateRegressionTest] = useState(false);
+
+  useEffect(() => {
+    if (user?.has_token || serverTokenConfigured) {
+      setAutoPr(true);
+    }
+  }, [user?.has_token, serverTokenConfigured]);
   const [fetchingBranches, setFetchingBranches] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [customPat, setCustomPat] = useState("");
@@ -75,7 +83,7 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoUrl.trim() || busy) return;
-    const canAutoPr = autoPr && Boolean(user?.has_token || customPat.trim());
+    const canAutoPr = autoPr && Boolean(user?.has_token || customPat.trim() || serverTokenConfigured);
     onLaunch(repoUrl.trim(), branch, canAutoPr, customPat.trim() || undefined, generateRegressionTest);
   };
 
@@ -95,30 +103,18 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
 
   return (
     <section className="hero-section" id="scanner-hero">
-      <div className="hero-pill">
-        <Sparkles size={12} color="var(--accent)" />
-        <span>Autonomous Multi-Agent Remediation</span>
+      <div className="hero-top">
+        <h1 className="hero-title">Security Remediation</h1>
+        <p className="hero-subtitle">Scan with Semgrep, patch, audit, and verify in isolation.</p>
       </div>
 
-      <h1 className="hero-title">
-        Find the flaw. <br />
-        <span>Prove the fix.</span>
-      </h1>
-
-      <p className="hero-subtitle">
-        Clones target repositories to an inspectable local workspace, synthesizes in-place surgical fixes, validates test suites in isolation, and asks if you want to push to remote.
-      </p>
-
       {/* COMMAND CONSOLE CARD */}
-      <div className="scan-card" style={{ width: "100%", maxWidth: "860px", textAlign: "left", marginTop: "12px" }}>
+      <div className="scan-card" style={{ width: "100%", textAlign: "left" }}>
         <div className="scan-header">
           <div className="scan-header-left">
-            <div className="brand-icon">
-              <Shield size={16} />
-            </div>
             <div>
-              <h2 className="scan-header-title">Target Repository</h2>
-              <p className="scan-header-desc">Select from your repositories, local workspaces, or enter a Git URL</p>
+              <h2 className="scan-header-title">Repository</h2>
+              <p className="scan-header-desc">Enter a Git URL or pick a repository</p>
             </div>
           </div>
 
@@ -127,11 +123,10 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
               type="button"
               className="btn-secondary"
               onClick={() => setIsExplorerOpen(true)}
-              style={{ fontSize: "12px", padding: "6px 14px", gap: 6, background: "rgba(56, 189, 248, 0.08)", borderColor: "rgba(56, 189, 248, 0.3)", color: "var(--accent)" }}
               id="btn-browse-repos"
             >
               <FolderGit2 size={13} />
-              <span>Browse All Repositories</span>
+              <span>Browse</span>
             </button>
           </div>
         </div>
@@ -329,10 +324,25 @@ export default function ScannerHero({ user, onLaunch, busy, onOpenAuth }: Scanne
 
           {/* LAUNCH BAR */}
           <div className="launch-bar">
-            <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "12px", color: "var(--fg-dim)" }}>
-              <GitPullRequest size={14} color="var(--emerald)" />
-              <span>Clones to persistent local workspace · writes fixes in place</span>
-            </div>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: "12px", color: "var(--fg-muted)", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={autoPr}
+                onChange={(e) => setAutoPr(e.target.checked)}
+                disabled={busy}
+                style={{ accentColor: "#ededef" }}
+              />
+              <span>Auto-raise PR to <code>{branch || "main"}</code> when verified</span>
+              {autoPr && !user?.has_token && !customPat.trim() && !serverTokenConfigured && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  style={{ color: "var(--amber)", fontSize: "11px", textDecoration: "underline" }}
+                >
+                  Connect GitHub / PAT
+                </button>
+              )}
+            </label>
 
             <button
               id="btn-launch-pipeline"
